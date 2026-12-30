@@ -1,0 +1,9 @@
+node_modules/
+
+# Local secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Runtime account data (created by the app)
+data/
