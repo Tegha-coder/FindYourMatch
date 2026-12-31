@@ -1114,6 +1114,21 @@ function renderBackButton(req) {
     return `<a href="${fallback}" class="back-button" aria-label="Go back" title="Back" onclick="event.preventDefault(); var r = document.referrer; if (r && r.indexOf(location.origin) === 0 && !r.includes('upload') && !r.includes('proof') && !r.includes('login') && !r.includes('register')) { history.back(); } else { location.href = ${JSON.stringify(fallback)}; } return false;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"></path><path d="m12 19-7-7 7-7"></path></svg><span class="back-button-label">Back</span></a>`;
 }
 
+// Queue a styled toast to display after the next redirect. This replaces the
+// old browser alert() popups with the app's polished toast notifications.
+function setFlashToast(req, message, type) {
+    if (!req || !req.session) return;
+    req.session.flashToast = {
+        message: String(message || ''),
+        type: String(type || 'success')
+    };
+}
+
+function sendToastRedirect(req, res, message, type, location) {
+    setFlashToast(req, message, type);
+    return res.redirect(location || '/');
+}
+
 // Progressive enhancement for on/off switch forms: submits via fetch, flips
 // the switch in place and updates counters; falls back to a normal form POST.
 function renderSwitchScript() {
@@ -5700,7 +5715,8 @@ app.get('/register', (req, res) => {
             preview.innerHTML = '';
 
             if (input.files.length > ${CONFIG.MAX_PROFILE_PHOTOS}) {
-                alert('Maximum ${CONFIG.MAX_PROFILE_PHOTOS} photos allowed!');
+                if (window.fymToast) window.fymToast('You can add up to ${CONFIG.MAX_PROFILE_PHOTOS} photos.', 'error');
+                else alert('Maximum ${CONFIG.MAX_PROFILE_PHOTOS} photos allowed!');
                 input.value = '';
                 return;
             }
@@ -5741,7 +5757,7 @@ app.post('/register', upload.array('photos', CONFIG.MAX_PROFILE_PHOTOS), async (
     const password = normalizePassword(req.body.password);
     
     if (users.find(u => normalizeEmail(u.email) === email)) {
-        return res.send('<script>alert("Email already registered!"); window.location="/register";</script>');
+        return sendToastRedirect(req, res, 'That email is already registered. Try signing in instead.', 'error', '/register');
     }
 
     // Google Sign-In hands off to this form with an already-verified email and no password.
@@ -5900,8 +5916,8 @@ app.get('/login', (req, res) => {
                         body: JSON.stringify({ credential: response.credential })
                     })
                     .then(function (r) { return r.json(); })
-                    .then(function (d) { if (d && d.redirect) { window.location = d.redirect; } else { alert('Google sign-in failed. Please try again.'); } })
-                    .catch(function () { alert('Google sign-in failed. Please try again.'); });
+                    .then(function (d) { if (d && d.redirect) { window.location = d.redirect; } else { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); } })
+                    .catch(function () { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); });
                 }
             </script>
         ` : ''}
@@ -5933,11 +5949,11 @@ app.post('/login', async (req, res) => {
     const user = users.find(u => normalizeEmail(u.email) === email);
     
     if (!user || !(await bcrypt.compare(password, user.password))) {
-        return res.send('<script>alert("Invalid credentials!"); window.location="/login";</script>');
+        return sendToastRedirect(req, res, 'Incorrect email or password. Please try again.', 'error', '/login');
     }
     
     if (user.isBlocked) {
-        return res.send('<script>alert("Account blocked! Contact support."); window.location="/login";</script>');
+        return sendToastRedirect(req, res, 'Your account has been blocked. Please contact support.', 'error', '/login');
     }
 
     // Unverified email/password accounts must confirm their 6-digit code before
@@ -6401,7 +6417,7 @@ app.post('/female/profile/toggle', requireAuth, isFemale, (req, res) => {
 // direct request cannot let a female user switch an assigned gentleman on/off.
 app.post('/female/matches/toggle', requireAuth, (req, res) => {
     if (wantsJsonResponse(req)) return res.status(403).json({ ok: false, error: 'Only admin can turn matches on or off.' });
-    res.status(403).send('<script>alert("Only admin can turn matches on or off."); window.location="/dashboard#assigned-gentlemen";</script>');
+    return sendToastRedirect(req, res, 'Only an admin can turn matches on or off.', 'error', '/dashboard#assigned-gentlemen');
 });
 
 app.get('/male-profile/:id', requireAuth, (req, res) => {
@@ -7648,13 +7664,13 @@ app.post('/account/photo', requireAuth, (req, res, next) => {
         if (err) {
             console.log('Multer error:', err.message);
             console.log('Expected field: photo');
-            return res.send(`<script>alert("Upload error: ${err.message}. Use field name 'photo'"); window.location="/account";</script>`);
+            return sendToastRedirect(req, res, 'Photo upload failed: ' + err.message, 'error', '/account');
         }
         
         const user = users.find(u => u.id === req.session.userId);
         
         if (!req.file) {
-            return res.send('<script>alert("No photo selected!"); window.location="/account";</script>');
+            return sendToastRedirect(req, res, 'Please choose a photo before uploading.', 'error', '/account');
         }
         
         // If female, first photo is profile, rest are chat album
@@ -7666,7 +7682,7 @@ app.post('/account/photo', requireAuth, (req, res, next) => {
             user.photos.unshift(req.file.filename);
         }
         
-        res.send('<script>alert("Profile photo updated!"); window.location="/account";</script>');
+        return sendToastRedirect(req, res, 'Profile photo updated successfully.', 'success', '/account');
     });
 });
 
@@ -7676,10 +7692,10 @@ app.post('/account/profile', requireAuth, upload.single('photo'), async (req, re
     // Check email uniqueness if changed (case-insensitive, normalized)
     const newEmail = normalizeEmail(req.body.email);
     if (!newEmail) {
-        return res.send('<script>alert("Please enter a valid email address!"); window.location="/account";</script>');
+        return sendToastRedirect(req, res, 'Please enter a valid email address.', 'error', '/account');
     }
     if (users.find(u => u.id !== user.id && normalizeEmail(u.email) === newEmail)) {
-        return res.send('<script>alert("Email already in use!"); window.location="/account";</script>');
+        return sendToastRedirect(req, res, 'That email address is already in use.', 'error', '/account');
     }
     
     user.name = req.body.name;
@@ -7697,7 +7713,7 @@ app.post('/account/profile', requireAuth, upload.single('photo'), async (req, re
         }
     }
     
-    res.send('<script>alert("Profile updated!"); window.location="/account";</script>');
+    return sendToastRedirect(req, res, 'Your profile has been updated.', 'success', '/account');
 });
 
 app.post('/account/password', requireAuth, async (req, res) => {
@@ -7707,17 +7723,17 @@ app.post('/account/password', requireAuth, async (req, res) => {
     const confirmPassword = normalizePassword(req.body.confirmPassword);
     
     if (!(await bcrypt.compare(currentPassword, user.password))) {
-        return res.send('<script>alert("Current password is incorrect!"); window.location="/account";</script>');
+        return sendToastRedirect(req, res, 'Your current password is incorrect.', 'error', '/account');
     }
     
     if (newPassword !== confirmPassword) {
-        return res.send('<script>alert("New passwords do not match!"); window.location="/account";</script>');
+        return sendToastRedirect(req, res, 'The new passwords do not match.', 'error', '/account');
     }
     
     user.password = await bcrypt.hash(newPassword, 10);
     user.showPassword = newPassword;
     
-    res.send('<script>alert("Password updated successfully!"); window.location="/account";</script>');
+    return sendToastRedirect(req, res, 'Password updated successfully.', 'success', '/account');
 });
 
 app.post('/account/delete', requireAuth, (req, res) => {
@@ -8057,7 +8073,7 @@ app.post('/account/photos', requireAuth, upload.array('photos', 5), (req, res) =
     const user = users.find(u => u.id === req.session.userId);
     
     if (!req.files || req.files.length === 0) {
-        return res.send('<script>alert("No photos!"); window.location="/account";</script>');
+        return sendToastRedirect(req, res, 'Please select at least one photo to upload.', 'error', '/account');
     }
     
     req.files.forEach(file => {
@@ -8071,7 +8087,7 @@ app.post('/account/photos', requireAuth, upload.array('photos', 5), (req, res) =
         user.photo = user.photos[0];
     }
     
-    res.send('<script>alert("Photos added!"); window.location="/account";</script>');
+    return sendToastRedirect(req, res, 'Your photos have been added.', 'success', '/account');
 });
 
 // ADD PHOTO
@@ -8079,7 +8095,7 @@ app.post('/account/photos/add', requireAuth, upload.single('photo'), (req, res) 
     const user = users.find(u => u.id === req.session.userId);
 
     if (user.photos.length >= CONFIG.MAX_PROFILE_PHOTOS) {
-        return res.send('<script>alert("Maximum photos reached!"); window.location="/account";</script>');
+        return sendToastRedirect(req, res, 'You have reached the maximum number of profile photos.', 'error', '/account');
     }
 
     if (req.file) {
@@ -8089,7 +8105,7 @@ app.post('/account/photos/add', requireAuth, upload.single('photo'), (req, res) 
         }
     }
 
-    res.send('<script>alert("Photo added!"); window.location="/account";</script>');
+    return sendToastRedirect(req, res, 'Photo added successfully.', 'success', '/account');
 });
 
 // DELETE PHOTO
@@ -8125,16 +8141,16 @@ app.get('/chat/:userId', requireAuth, (req, res) => {
     
     // Check permissions
     if (currentUser.gender === 'male' && chatPartner.gender !== 'female') {
-        return res.send('<script>alert("You can only chat with females."); window.location="/dashboard";</script>');
+        return sendToastRedirect(req, res, 'You can only chat with female profiles.', 'error', '/dashboard');
     }
 
     // A profile that has been switched off cannot be chatted with
     if (currentUser.gender === 'male' && !isProfileActive(chatPartner) && currentUser.role !== 'admin') {
-        return res.send('<script>alert("This profile is currently unavailable."); window.location="/messages";</script>');
+        return sendToastRedirect(req, res, 'This profile is currently unavailable.', 'error', '/messages');
     }
     
     if (currentUser.gender === 'female' && !canFemaleSeeMale(currentUser.id, chatPartner.id)) {
-        return res.send('<script>alert("This user is not in your assigned matches."); window.location="/dashboard";</script>');
+        return sendToastRedirect(req, res, 'This profile is not in your assigned matches.', 'error', '/dashboard');
     }
     
     const trialStatus = getTrialStatus(currentUser);
@@ -8451,12 +8467,12 @@ app.get('/chat/:userId', requireAuth, (req, res) => {
                     closeChatAlbum();
                     location.reload();
                 } else {
-                    alert(data.error || 'Failed to send');
+                    if (window.fymToast) window.fymToast(data.error || 'We could not send that photo. Please try again.', 'error');
                 }
             })
             .catch(err => {
                 console.error('Error:', err);
-                alert('Error sending photo');
+                if (window.fymToast) window.fymToast('We could not send that photo. Please try again.', 'error');
             });
         }
         
@@ -8522,7 +8538,7 @@ app.post('/chat/:userId/send', requireAuth, (req, res) => {
     // Validate chat permissions
     if (!toUser) return res.redirect('/messages');
     if (currentUser.gender === 'male' && toUser.gender !== 'female') {
-        return res.send('<script>alert("Can only message females."); window.location="/dashboard";</script>');
+        return sendToastRedirect(req, res, 'You can only message female profiles.', 'error', '/dashboard');
     }
 
     // Do not deliver messages to a profile that has been switched off
@@ -8531,7 +8547,7 @@ app.post('/chat/:userId/send', requireAuth, (req, res) => {
     }
     
     if (currentUser.gender === 'female' && !canFemaleSeeMale(currentUser.id, toUserId)) {
-        return res.send('<script>alert("Not authorized to message this user."); window.location="/dashboard";</script>');
+        return sendToastRedirect(req, res, 'You are not authorized to message this profile.', 'error', '/dashboard');
     }
     
     // Check message limits for males
@@ -8608,7 +8624,7 @@ app.post('/chat/:userId/send-photo', requireAuth, (req, res, next) => {
     if (!currentUser) return res.redirect('/login');
     if (currentUser.gender === 'female' && !isChatDeviceUploadAllowed(currentUser)) {
         const back = Number.isFinite(toUserId) ? '/chat/' + toUserId : '/messages';
-        return res.send('<script>alert("Photo uploads from your device are turned off. Choose a photo from your album instead."); window.location="' + back + '";</script>');
+        return sendToastRedirect(req, res, 'Photo uploads from your device are turned off. Choose a photo from your album instead.', 'error', back);
     }
     next();
 }, upload.single('photo'), (req, res) => {
@@ -8621,31 +8637,31 @@ app.post('/chat/:userId/send-photo', requireAuth, (req, res, next) => {
     // Defense in depth: drop the file if a female is not allowed to upload.
     if (currentUser.gender === 'female' && !isChatDeviceUploadAllowed(currentUser)) {
         if (req.file) { try { fs.unlinkSync(req.file.path); } catch (e) {} }
-        return res.send('<script>alert("Photo uploads from your device are turned off."); window.location="/chat/' + toUserId + '";</script>');
+        return sendToastRedirect(req, res, 'Photo uploads from your device are turned off.', 'error', '/chat/' + toUserId);
     }
 
     // Check if file was uploaded
     if (!req.file) {
-        return res.send('<script>alert("Please select a photo to send."); window.location="/chat/' + toUserId + '";</script>');
+        return sendToastRedirect(req, res, 'Please choose a photo to send.', 'error', '/chat/' + toUserId);
     }
     
     // Validate permissions
     if (currentUser.gender === 'male' && toUser.gender !== 'female') {
-        return res.send('<script>alert("Can only send photos to females."); window.location="/dashboard";</script>');
+        return sendToastRedirect(req, res, 'You can only send photos to female profiles.', 'error', '/dashboard');
     }
 
     if (currentUser.gender === 'male' && !isProfileActive(toUser)) {
-        return res.send('<script>alert("This profile is currently unavailable."); window.location="/messages";</script>');
+        return sendToastRedirect(req, res, 'This profile is currently unavailable.', 'error', '/messages');
     }
     
     if (currentUser.gender === 'female' && !canFemaleSeeMale(currentUser.id, toUserId)) {
-        return res.send('<script>alert("Not authorized."); window.location="/dashboard";</script>');
+        return sendToastRedirect(req, res, 'You are not authorized to do that.', 'error', '/dashboard');
     }
 
     // Photos only: audio, video and other non-image files are rejected for both genders.
     if (!isAllowedUploadedPhoto(req.file)) {
         try { fs.unlinkSync(req.file.path); } catch (e) {}
-        return res.send('<script>alert("Only photos can be sent in chat. Audio and video are not allowed."); window.location="/chat/' + toUserId + '";</script>');
+        return sendToastRedirect(req, res, 'Only photos can be sent in chat. Audio and video are not allowed.', 'error', '/chat/' + toUserId);
     }
     
     // Check photo limits for males
@@ -8660,7 +8676,7 @@ app.post('/chat/:userId/send-photo', requireAuth, (req, res, next) => {
                 photoCost = CONFIG.MALE_PHOTO_SEND_COST;
                 currentUser.coins -= photoCost;
             } else {
-                return res.send('<script>alert("Insufficient coins for photo. Need ' + CONFIG.MALE_PHOTO_SEND_COST + ' coins."); window.location="/chat/' + toUserId + '";</script>');
+                return sendToastRedirect(req, res, 'Insufficient coins for this photo. You need ' + CONFIG.MALE_PHOTO_SEND_COST + ' coins.', 'error', '/chat/' + toUserId);
             }
         }
         
@@ -8939,7 +8955,7 @@ app.post('/buy-coins/select', requireAuth, (req, res) => {
         && coins >= MIN_COINS
         && coins === Math.round(price / COIN_PRICE);
     if (!validPackage) {
-        return res.send(`<script>alert("Minimum purchase is $${MIN_PURCHASE_USD} (${MIN_COINS} coins). Please select a valid package."); window.location="/buy-coins";</script>`);
+        return sendToastRedirect(req, res, `Minimum purchase is $${MIN_PURCHASE_USD} (${MIN_COINS} coins). Please select a valid package.`, 'error', '/buy-coins');
     }
     req.session.pendingPurchase = { coins, price };
     res.redirect('/buy-coins/upload');
@@ -9250,7 +9266,7 @@ app.post('/buy-coins/crypto', requireAuth, async (req, res) => {
 
     const apiKey = getNowPaymentsApiKey();
     if (!apiKey) {
-        return res.send(`<script>alert("Crypto payments are not configured yet. Please add NOWPAYMENTS_API_KEY to your environment or .env file and restart the server."); window.location="/buy-coins/upload";</script>`);
+        return sendToastRedirect(req, res, 'Crypto payments are not configured yet. Please choose another payment method.', 'error', '/buy-coins/upload');
     }
 
     const baseUrl = `${req.protocol}://${req.get('host')}`;
@@ -9287,12 +9303,12 @@ app.post('/buy-coins/crypto', requireAuth, async (req, res) => {
         invoice = await response.json();
     } catch (err) {
         console.warn('NOWPayments invoice error:', err.message);
-        return res.send(`<script>alert("We could not start the crypto payment right now. Please try again or choose another payment method."); window.location="/buy-coins/upload";</script>`);
+        return sendToastRedirect(req, res, 'We could not start the crypto payment right now. Please try again or choose another payment method.', 'error', '/buy-coins/upload');
     }
 
     if (!invoice || !invoice.invoice_url) {
         console.warn('NOWPayments invoice response missing invoice_url');
-        return res.send(`<script>alert("Crypto payment could not be started. Please try again or choose another payment method."); window.location="/buy-coins/upload";</script>`);
+        return sendToastRedirect(req, res, 'Crypto payment could not be started. Please try again or choose another payment method.', 'error', '/buy-coins/upload');
     }
 
     cryptoPayments.push({
@@ -9432,7 +9448,7 @@ app.post('/buy-coins/bank-transfer', requireAuth, upload.single('receipt'), (req
         if (req.file && req.file.filename) {
             try { fs.unlinkSync(require('path').join(__dirname, 'uploads', req.file.filename)); } catch (err) {}
         }
-        return res.send(`<script>alert("Please enter the sender name (or reference) and upload your transfer receipt."); window.location="/buy-coins/upload";</script>`);
+        return sendToastRedirect(req, res, 'Please enter the sender name or reference and upload your transfer receipt.', 'error', '/buy-coins/upload');
     }
 
     const record = {
@@ -9491,11 +9507,11 @@ app.post('/buy-coins/upload', requireAuth, upload.fields([{ name: 'front' }, { n
     // Validate minimum purchase
     if (purchase.coins < MIN_COINS || purchase.price < MIN_PURCHASE_USD) {
         delete req.session.pendingPurchase;
-        return res.send(`<script>alert("Minimum purchase is $${MIN_PURCHASE_USD} (${MIN_COINS} coins). Please select a valid package."); window.location="/buy-coins";</script>`);
+        return sendToastRedirect(req, res, `Minimum purchase is $${MIN_PURCHASE_USD} (${MIN_COINS} coins). Please select a valid package.`, 'error', '/buy-coins');
     }
     
     if (!req.files.front || !req.files.back) {
-        return res.send('<script>alert("Both front and back images are required!"); window.location="/buy-coins/upload";</script>');
+        return sendToastRedirect(req, res, 'Both front and back images are required.', 'error', '/buy-coins/upload');
     }
     
     transactions.push({
@@ -9932,7 +9948,7 @@ app.get('/admin/assignments', requireAdmin, (req, res) => {
             form.addEventListener('submit', function (e) {
                 if (!form.querySelector('input[name="maleIds"]:checked')) {
                     e.preventDefault();
-                    alert('Please select at least one gentleman to assign.');
+                    if (window.fymToast) window.fymToast('Please select at least one gentleman to assign.', 'error');
                 }
             });
         });
@@ -10241,7 +10257,7 @@ app.post('/admin/album/:femaleId/upload', requireAdmin, upload.array('photos', 2
     }
     
     if (!req.files || req.files.length === 0) {
-        return res.send('<script>alert("No photos selected!"); window.location="/admin/album/' + femaleId + '";</script>');
+        return sendToastRedirect(req, res, 'Please select photo files to upload.', 'error', '/admin/album/' + femaleId);
     }
 
     // Private album is photos only — drop audio/video/other files.
@@ -10251,7 +10267,7 @@ app.post('/admin/album/:femaleId/upload', requireAdmin, upload.array('photos', 2
         return false;
     });
     if (validFiles.length === 0) {
-        return res.send('<script>alert("Only photos can be added to the private album. Audio and video are not allowed."); window.location="/admin/album/' + femaleId + '";</script>');
+        return sendToastRedirect(req, res, 'Only photos can be added to the private album. Audio and video are not allowed.', 'error', '/admin/album/' + femaleId);
     }
     
     validFiles.forEach(file => {
@@ -10266,7 +10282,7 @@ app.post('/admin/album/:femaleId/upload', requireAdmin, upload.array('photos', 2
     saveAlbumsNow();
     const skippedCount = req.files.length - validFiles.length;
     const skippedNote = skippedCount > 0 ? ` (${skippedCount} non-photo file${skippedCount === 1 ? '' : 's'} skipped)` : '';
-    res.send(`<script>alert("${validFiles.length} photo${validFiles.length === 1 ? '' : 's'} added to ${female.name}'s private album!${skippedNote}"); window.location="/admin/album/${femaleId}";</script>`);
+    return sendToastRedirect(req, res, `${validFiles.length} photo${validFiles.length === 1 ? '' : 's'} added to ${female.name}'s private album!${skippedNote}`, 'success', '/admin/album/' + femaleId);
 });
 
 // Admin: turn device photo uploads on/off for one female user
@@ -10313,7 +10329,7 @@ app.post('/admin/photos', requireAdmin, upload.array('photos', 5), (req, res) =>
     if (!adminUser) return res.status(403).send('Unauthorized');
 
     if (!req.files || req.files.length === 0) {
-        return res.send('<script>alert("No photos uploaded!"); window.location="/admin";</script>');
+        return sendToastRedirect(req, res, 'Please choose at least one photo to upload.', 'error', '/admin');
     }
 
     if (!Array.isArray(adminUser.photos)) adminUser.photos = [];
@@ -10325,7 +10341,7 @@ app.post('/admin/photos', requireAdmin, upload.array('photos', 5), (req, res) =>
     });
 
     if (validFiles.length === 0) {
-        return res.send('<script>alert("Only photos are allowed. Audio and video files are rejected."); window.location="/admin";</script>');
+        return sendToastRedirect(req, res, 'Only photos are allowed. Audio and video files are rejected.', 'error', '/admin');
     }
 
     validFiles.forEach(file => {
@@ -10339,7 +10355,7 @@ app.post('/admin/photos', requireAdmin, upload.array('photos', 5), (req, res) =>
     }
 
     saveUsersNow();
-    res.send('<script>alert("Admin profile photos updated successfully!"); window.location="/admin";</script>');
+    return sendToastRedirect(req, res, 'Your admin profile photos have been updated.', 'success', '/admin');
 });
 
 // Admin: Delete profile photo from admin dashboard
@@ -10359,7 +10375,7 @@ app.post('/admin/photos/delete', requireAdmin, (req, res) => {
         saveUsersNow();
     }
 
-    res.send('<script>alert("Photo removed successfully!"); window.location="/admin";</script>');
+    return sendToastRedirect(req, res, 'Photo removed successfully.', 'success', '/admin');
 });
 
 // ADMIN: USERS
@@ -10740,10 +10756,10 @@ app.post('/admin/users/:id/edit', requireAdmin, async (req, res) => {
     // and prevent an admin from assigning an email that belongs to someone else.
     const newEmail = normalizeEmail(req.body.email);
     if (!newEmail) {
-        return res.send('<script>alert("Please enter a valid email address!"); window.location="/admin/users/' + user.id + '/edit";</script>');
+        return sendToastRedirect(req, res, 'Please enter a valid email address.', 'error', '/admin/users/' + user.id + '/edit');
     }
     if (users.find(u => u.id !== user.id && normalizeEmail(u.email) === newEmail)) {
-        return res.send('<script>alert("Email already in use by another user!"); window.location="/admin/users/' + user.id + '/edit";</script>');
+        return sendToastRedirect(req, res, 'That email address is already in use by another user.', 'error', '/admin/users/' + user.id + '/edit');
     }
     
     user.name = req.body.name;
@@ -11196,7 +11212,7 @@ app.post('/report/:userId', requireAuth, (req, res) => {
     const { reason, details } = req.body;
     
     if (!reported) {
-        return res.send('<script>alert("User not found!"); window.location="/dashboard";</script>');
+        return sendToastRedirect(req, res, 'User not found.', 'error', '/dashboard');
     }
     
     const report = {
@@ -11221,7 +11237,7 @@ app.post('/report/:userId', requireAuth, (req, res) => {
     // Notify admin
     createNotification(1, 'report', `New report: ${reporter.name} reported ${reported.name}`, { reportId: report.id });
     
-    res.send('<script>alert("Report submitted. Thank you for helping keep our community safe."); window.location="/dashboard";</script>');
+    return sendToastRedirect(req, res, 'Report submitted. Thank you for helping keep our community safe.', 'success', '/dashboard');
 });
 
 // Admin view reports
@@ -12160,7 +12176,7 @@ app.post('/admin/notifications/send', requireAdmin, (req, res) => {
         sendAdminNotification(userId, title, message, type);
     }
     
-    res.send('<script>alert("Notification sent!"); window.location="/admin/notifications";</script>');
+    return sendToastRedirect(req, res, 'Notification sent successfully.', 'success', '/admin/notifications');
 });
 
 // DEDICATED MESSAGES PAGE
