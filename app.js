@@ -159,6 +159,45 @@ const BANK_TRANSFER_DETAILS = {
 
 const NOWPAYMENTS_INVOICE_URL = 'https://api.nowpayments.io/v1/invoice';
 
+// Read a single key from the local .env file on demand. This guarantees the
+// NOWPayments keys are picked up even if the server was started before .env was
+// edited or if a hosting shell exported the variable as an empty/placeholder
+// string.
+function readDotEnvValue(key) {
+    try {
+        const envPath = path.join(__dirname, '.env');
+        if (!fs.existsSync(envPath)) return '';
+        const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+        for (const raw of lines) {
+            const line = raw.trim();
+            if (!line || line.startsWith('#')) continue;
+            const match = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+            if (!match || match[1] !== key) continue;
+            let val = match[2].trim();
+            if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+                val = val.slice(1, -1);
+            } else {
+                const hashIdx = val.indexOf(' #');
+                if (hashIdx > -1) val = val.slice(0, hashIdx).trim();
+            }
+            return val.trim();
+        }
+    } catch (err) {
+        console.warn('Could not read .env for ' + key + ':', err.message);
+    }
+    return '';
+}
+
+function getNowPaymentsApiKey() {
+    const placeholders = ['YOUR_NOWPAYMENTS_API_KEY', 'YOUR_API_KEY', 'CHANGE_ME'];
+    let key = String(process.env.NOWPAYMENTS_API_KEY || '').trim();
+    if (!key || placeholders.includes(key)) {
+        key = readDotEnvValue('NOWPAYMENTS_API_KEY');
+        if (key && !placeholders.includes(key)) process.env.NOWPAYMENTS_API_KEY = key;
+    }
+    return key && !placeholders.includes(key) ? key : '';
+}
+
 // Google Sign-In is enabled only when a GOOGLE_CLIENT_ID env var is present.
 // (Google Identity Services / OAuth client ID from Google Cloud Console.)
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
@@ -1550,6 +1589,15 @@ if (SMTP_CONFIGURED) {
     console.warn('⚠️  Email: SMTP_HOST/USER/PASS are set, but MAIL_FROM/SMTP_FROM is missing or still a placeholder. Set it to your verified Brevo sender email. OTP codes will fall back to an on-screen box.');
 } else {
     console.warn('⚠️  Email: SMTP not configured (set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM). Verification/reset codes will be shown on-screen instead of emailed.');
+}
+
+// Startup diagnostic for crypto payments as well.
+const _startupNowPaymentsKey = getNowPaymentsApiKey();
+const _startupNowPaymentsSecret = getNowPaymentsIpnSecret();
+if (_startupNowPaymentsKey) {
+    console.log('🪙 Crypto: NOWPayments configured' + (_startupNowPaymentsSecret ? ' (API key + IPN secret loaded)' : ' (API key loaded; IPN secret missing)'));
+} else {
+    console.warn('⚠️  Crypto: NOWPayments not configured. Add NOWPAYMENTS_API_KEY and NOWPAYMENTS_IPN_SECRET to .env or environment variables.');
 }
 
 function getEmailTransporter() {
@@ -8699,8 +8747,13 @@ function sortObjectDeep(value) {
 }
 
 function getNowPaymentsIpnSecret() {
-    const secret = String(process.env.NOWPAYMENTS_IPN_SECRET || '').trim();
-    if (!secret || secret === 'YOUR_IPN_SECRET_FROM_NOWPAYMENTS') return '';
+    const placeholders = ['YOUR_IPN_SECRET_FROM_NOWPAYMENTS', 'YOUR_IPN_SECRET', 'CHANGE_ME'];
+    let secret = String(process.env.NOWPAYMENTS_IPN_SECRET || '').trim();
+    if (!secret || placeholders.includes(secret)) {
+        secret = readDotEnvValue('NOWPAYMENTS_IPN_SECRET');
+        if (secret && !placeholders.includes(secret)) process.env.NOWPAYMENTS_IPN_SECRET = secret;
+    }
+    if (!secret || placeholders.includes(secret)) return '';
     return secret;
 }
 
@@ -9183,9 +9236,9 @@ app.post('/buy-coins/crypto', requireAuth, async (req, res) => {
     const purchase = getValidPendingPurchase(req);
     if (!purchase) return res.redirect('/buy-coins');
 
-    const apiKey = String(process.env.NOWPAYMENTS_API_KEY || '').trim();
+    const apiKey = getNowPaymentsApiKey();
     if (!apiKey) {
-        return res.send(`<script>alert("Crypto payments are not configured yet. Please choose another payment method."); window.location="/buy-coins/upload";</script>`);
+        return res.send(`<script>alert("Crypto payments are not configured yet. Please add NOWPAYMENTS_API_KEY to your environment or .env file and restart the server."); window.location="/buy-coins/upload";</script>`);
     }
 
     const baseUrl = `${req.protocol}://${req.get('host')}`;
