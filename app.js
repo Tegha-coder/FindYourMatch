@@ -3532,6 +3532,44 @@ const globalStyles = `
         .msg-photo { max-width: min(220px, 68vw); }
     }
 
+    /* Chat is a fixed app shell: the partner header stays pinned at the top,
+       only the message list scrolls, and the composer stays at the bottom. */
+    html:has(body.chat-page) { height: 100%; overflow: hidden; }
+    body.chat-page {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        height: 100dvh;
+        max-height: 100vh;
+        max-height: 100dvh;
+        overflow: hidden;
+        padding-top: 0;
+        padding-bottom: 0;
+        overscroll-behavior: none;
+    }
+    body.chat-page .navbar {
+        flex: 0 0 auto;
+        position: relative;
+        top: auto;
+        height: calc(var(--nav-h) + env(safe-area-inset-top, 0px));
+        padding-top: env(safe-area-inset-top, 0px);
+    }
+    body.chat-page .chat-layout {
+        flex: 1 1 auto;
+        min-height: 0;
+        height: auto;
+        max-height: none;
+        overflow: hidden;
+    }
+    body.chat-page .chat-messages {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+    body.chat-page .chat-input-area { flex: 0 0 auto; }
+
     /* =========================================================
        Alerts & notices
        ========================================================= */
@@ -8413,8 +8451,18 @@ app.get('/chat/:userId', requireAuth, (req, res) => {
 
             row.appendChild(bubble);
             row.appendChild(meta);
+
+            const chatScroller = document.getElementById('chatContainer');
+            const wasNearBottom = chatScroller &&
+                (chatScroller.scrollHeight - chatScroller.scrollTop - chatScroller.clientHeight < 140);
+
             chatInner.appendChild(row);
-            row.scrollIntoView({ behavior: 'smooth', block: 'end' });
+
+            // Scroll only the message list (never the page, so the chat header
+            // stays visible). Don't yank the list if the user is reading history.
+            if (chatScroller && wasNearBottom) {
+                chatScroller.scrollTop = chatScroller.scrollHeight;
+            }
         }
 
         function checkForNewMessages() {
@@ -8478,9 +8526,10 @@ app.get('/chat/:userId', requireAuth, (req, res) => {
         
         const chatContainer = document.getElementById('chatContainer');
         if (chatContainer) {
-            const jumpToLatest = () => window.scrollTo(0, document.documentElement.scrollHeight);
+            const jumpToLatest = () => { chatContainer.scrollTop = chatContainer.scrollHeight; };
             jumpToLatest();
             window.addEventListener('load', jumpToLatest);
+            if (document.fonts && document.fonts.ready) document.fonts.ready.then(jumpToLatest).catch(() => {});
         }
 
         const sendForm = document.getElementById('chatSendForm') || document.querySelector('.chat-send-row');
