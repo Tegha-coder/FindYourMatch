@@ -48,6 +48,23 @@ function normalizePassword(value) {
     return String(value == null ? '' : value).trim();
 }
 
+const DOB_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+// Compute exact age from date of birth; returns null for invalid calendar dates.
+function calculateAgeFromDob(year, month, day) {
+    const y = parseInt(year, 10);
+    const m = parseInt(month, 10);
+    const d = parseInt(day, 10);
+    if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return null;
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const dob = new Date(y, m - 1, d);
+    if (dob.getFullYear() !== y || dob.getMonth() !== m - 1 || dob.getDate() !== d) return null;
+    const now = new Date();
+    let age = now.getFullYear() - y;
+    if (now.getMonth() < m - 1 || (now.getMonth() === m - 1 && now.getDate() < d)) age -= 1;
+    return age;
+}
+
 // Account data is persisted to disk so admin edits, new sign-ups and password
 // resets survive server restarts/redeploys.
 const DATA_DIR = process.env.DATA_DIR || require('path').join(__dirname, 'data');
@@ -62,6 +79,10 @@ const MESSAGES_FILE = require('path').join(DATA_DIR, 'messages.json');
 const REPORTS_FILE = require('path').join(DATA_DIR, 'reports.json');
 const TRANSACTIONS_FILE = require('path').join(DATA_DIR, 'transactions.json');
 const CENSORSHIP_FILE = require('path').join(DATA_DIR, 'censorship-logs.json');
+
+const REFERRAL_LINKS_FILE = require('path').join(DATA_DIR, 'referral-links.json');
+const BLOCKED_ATTEMPTS_FILE = require('path').join(DATA_DIR, 'blocked-attempts.json');
+const CHAT_INVITES_FILE = require('path').join(DATA_DIR, 'chat-invites.json');
 
 const app = express();
 // Behind Render's (or any) reverse proxy: honour x-forwarded-proto/host so
@@ -147,6 +168,120 @@ const CONFIG = {
     MALE_FREE_MESSAGES_PER_DAY: 10
 };
 
+// IP / VPN / geo check for male-signup restrictions.
+// Set IP_CHECK_API_KEY to a ProxyCheck.io key (recommended) or IPinfo token.
+// ProxyCheck example: https://proxycheck.io/v2/{ip}?key=...&vpn=1&asn=1
+// IPinfo example:    https://ipinfo.io/{ip}/json?token=...
+const IP_CHECK_API_KEY = process.env.IP_CHECK_API_KEY || '';
+const IP_CHECK_PROVIDER = (process.env.IP_CHECK_PROVIDER || 'proxycheck').toLowerCase(); // 'proxycheck' | 'ipinfo'
+
+// ------------------------------
+// Referral + anti-fraud helpers
+// ------------------------------
+function generateReferralCode(name) {
+    const base = String(name || 'ref').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 18) || 'ref';
+    let code = base;
+    let n = 1;
+    while (referralLinks.find(r => String(r.code).toLowerCase() === code.toLowerCase())) {
+        n += 1;
+        code = `${base}-${n}`;
+    }
+    return code;
+}
+
+function getClientIp(req) {
+    const xf = (req.headers['x-forwarded-for'] || '').toString();
+    const first = xf.split(',')[0].trim();
+    const raw = first || req.ip || (req.socket && req.socket.remoteAddress) || '';
+    return String(raw).replace('::ffff:', '').trim();
+}
+
+function isPrivateIp(ip) {
+    return /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|::1$|fc00:|fe80:)/i.test(ip || '');
+}
+
+async function lookupIpRisk(ip) {
+    // Returns { countryCode, countryName, isVpn, providerRaw, error }
+    const out = { countryCode: '', countryName: '', isVpn: false, providerRaw: null, error: '' };
+    if (!ip || isPrivateIp(ip)) {
+        // Local/private IPs can't be geo-verified; treat as unknown (do not auto-mark NG/VPN).
+        return out;
+    }
+    if (!IP_CHECK_API_KEY) {
+        out.error = 'IP_CHECK_API_KEY not configured';
+        return out;
+    }
+    try {
+        if (IP_CHECK_PROVIDER === 'ipinfo') {
+            const url = `https://ipinfo.io/${encodeURIComponent(ip)}/json?token=${encodeURIComponent(IP_CHECK_API_KEY)}`;
+            const resp = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            const data = await resp.json();
+            out.providerRaw = { country: data.country, privacy: data.privacy };
+            out.countryCode = String(data.country || '').toUpperCase();
+            out.countryName = out.countryCode;
+            const privacy = data.privacy || {};
+            out.isVpn = !!(privacy.vpn || privacy.proxy || privacy.tor || privacy.relay || privacy.hosting);
+            return out;
+        }
+        // default: ProxyCheck.io
+        const url = `https://proxycheck.io/v2/${encodeURIComponent(ip)}?key=${encodeURIComponent(IP_CHECK_API_KEY)}&vpn=1&asn=1&risk=1`;
+        const resp = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        const data = await resp.json();
+        const node = data && data[ip] ? data[ip] : null;
+        out.providerRaw = node;
+        if (node) {
+            if (node.isocode) { out.countryCode = String(node.isocode).toUpperCase(); out.countryName = String(node.country || out.countryCode); }
+            else { out.countryCode = String(node.country || '').toUpperCase().slice(0,2); out.countryName = String(node.country || ''); }
+            const proxy = String(node.proxy || '').toLowerCase();
+            out.isVpn = proxy === 'yes' || ['vpn','tor','pub','web','mib','dch','hosting'].includes(String(node.type || '').toLowerCase()) || ['vpn','tor','pub','web','mib','dch','hosting'].includes(proxy) || String(node.risk || '').toLowerCase() === 'high';
+        }
+        return out;
+    } catch (err) {
+        out.error = err.message || String(err);
+        return out;
+    }
+}
+
+function getReferralByCode(code) {
+    if (!code) return null;
+    const norm = String(code).trim().toLowerCase();
+    if (!norm) return null;
+    return referralLinks.find(r => String(r.code || '').toLowerCase() === norm) || null;
+}
+
+function logBlockedAttempt(data) {
+    const entry = Object.assign({
+        id: blockedAttemptIdCounter++,
+        promoter_name: '',
+        ip_address: '',
+        detected_country: '',
+        timezone: '',
+        is_vpn: false,
+        reason: '',
+        device_id: '',
+        email: '',
+        created_at: new Date()
+    }, data || {});
+    blockedAttempts.unshift(entry); // newest first
+    if (blockedAttempts.length > 5000) blockedAttempts.length = 5000;
+    saveBlockedAttemptsNow();
+    return entry;
+}
+
+function isNigeriaTimezone(tz) {
+    const v = String(tz || '').trim();
+    // Per spec: "Browser timezone is Africa/Lagos (WAT) ..."
+    return v === 'Africa/Lagos';
+}
+
+function isGpsInNigeria(lat, lng) {
+    const la = Number(lat);
+    const ln = Number(lng);
+    if (!Number.isFinite(la) || !Number.isFinite(ln)) return false;
+    // Nigeria approx bounds: Lat 4.0–14.0, Lng 2.5–15.0
+    return la >= 4.0 && la <= 14.0 && ln >= 2.5 && ln <= 15.0;
+}
+
 const COIN_PRICE = 0.10;
 const MIN_PURCHASE_USD = 5;
 const MIN_COINS = Math.ceil(MIN_PURCHASE_USD / COIN_PRICE);
@@ -205,6 +340,7 @@ function getNowPaymentsApiKey() {
 // Google Sign-In is enabled only when a GOOGLE_CLIENT_ID env var is present.
 // (Google Identity Services / OAuth client ID from Google Cloud Console.)
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || 'findyourmatch6187@gmail.com';
 
 // ==========================================
 // PHONE NUMBER DETECTION & CENSORSHIP
@@ -278,6 +414,20 @@ const adminAssignments = []; // Admin assigns males to females
 const albums = []; // Admin-managed album photos for female users
 const chatAlbums = []; // Chat album photos female can send in chat
 const userSessions = new Map(); // Track active sessions
+
+// Referral system
+const referralLinks = []; // { id, promoter_name, code, clicks, signups_count, is_active, created_at }
+const blockedAttempts = []; // fraud / blocked signup attempts
+let referralLinkIdCounter = 1;
+let blockedAttemptIdCounter = 1;
+
+// Randomised romantic chat invites sent by female profiles to male users
+const CHAT_INVITES_PER_HOUR = 5;
+const CHAT_INVITE_WINDOW_MS = 60 * 60 * 1000;
+const CHAT_INVITE_TICK_MS = Math.max(250, parseInt(process.env.CHAT_INVITE_TICK_MS, 10) || 3000);
+const CHAT_INVITE_START_MAX_MS = Math.max(500, parseInt(process.env.CHAT_INVITE_START_MAX_MS, 10) || 90 * 1000);
+let chatInviteLog = []; // { femaleId, maleId, sentAt, text }
+const chatInviteNextDue = new Map(); // femaleId -> next eligible timestamp
 let userIdCounter = 1;
 let notificationIdCounter = 1;
 let albumIdCounter = 1;
@@ -327,6 +477,12 @@ function createUser(data) {
         isVerified: false,
         isOnline: false,
         lastActive: new Date(),
+        // Referral / anti-fraud (signup)
+        referred_by_link_id: null,
+        referred_by_name: null,
+        signup_ip: '',
+        detected_country: '',
+        device_id: '',
         emailVerified: false,
         emailVerifyToken: null,
         emailVerifyExpires: null,
@@ -747,6 +903,76 @@ function loadSavedCensorshipLogs() {
     }
 }
 
+function loadSavedReferralLinks() {
+    try {
+        if (!fs.existsSync(REFERRAL_LINKS_FILE)) return;
+        const parsed = JSON.parse(fs.readFileSync(REFERRAL_LINKS_FILE, 'utf8'));
+        if (!Array.isArray(parsed)) return;
+        referralLinks.length = 0;
+        referralLinks.push(...parsed.map(r => Object.assign({
+            id: 0, promoter_name: '', code: '', clicks: 0, signups_count: 0, is_active: true, created_at: new Date()
+        }, r, { created_at: r.created_at ? new Date(r.created_at) : new Date() })));
+        referralLinkIdCounter = referralLinks.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
+    } catch (err) {
+        console.warn('Could not load referral links:', err.message);
+    }
+}
+
+function loadSavedBlockedAttempts() {
+    try {
+        if (!fs.existsSync(BLOCKED_ATTEMPTS_FILE)) return;
+        const parsed = JSON.parse(fs.readFileSync(BLOCKED_ATTEMPTS_FILE, 'utf8'));
+        if (!Array.isArray(parsed)) return;
+        blockedAttempts.length = 0;
+        blockedAttempts.push(...parsed.map(b => Object.assign({
+            id: 0, promoter_name: '', ip_address: '', detected_country: '', timezone: '', is_vpn: false, reason: '', device_id: '', created_at: new Date()
+        }, b, { created_at: b.created_at ? new Date(b.created_at) : new Date() })));
+        blockedAttemptIdCounter = blockedAttempts.reduce((m, b) => Math.max(m, Number(b.id) || 0), 0) + 1;
+    } catch (err) {
+        console.warn('Could not load blocked attempts:', err.message);
+    }
+}
+
+function saveReferralLinksNow() {
+    try {
+        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+        writeJsonFileAtomic(REFERRAL_LINKS_FILE, referralLinks);
+    } catch (err) {
+        console.warn('Could not save referral links:', err.message);
+    }
+}
+
+function saveBlockedAttemptsNow() {
+    try {
+        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+        writeJsonFileAtomic(BLOCKED_ATTEMPTS_FILE, blockedAttempts);
+    } catch (err) {
+        console.warn('Could not save blocked attempts:', err.message);
+    }
+}
+
+function loadSavedChatInvites() {
+    try {
+        if (!fs.existsSync(CHAT_INVITES_FILE)) return;
+        const parsed = JSON.parse(fs.readFileSync(CHAT_INVITES_FILE, 'utf8'));
+        if (!Array.isArray(parsed)) return;
+        chatInviteLog = parsed.filter(e => e && e.femaleId && e.maleId && e.sentAt)
+            .slice(-3000)
+            .map(e => Object.assign({}, e, { sentAt: new Date(e.sentAt).getTime() }));
+    } catch (err) {
+        console.warn('Could not load chat invites:', err.message);
+    }
+}
+
+function saveChatInvitesNow() {
+    try {
+        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+        writeJsonFileAtomic(CHAT_INVITES_FILE, chatInviteLog);
+    } catch (err) {
+        console.warn('Could not save chat invites:', err.message);
+    }
+}
+
 // Write JSON atomically (temp file + rename) so a restart or concurrent read
 // can never observe a half-written data file.
 function writeJsonFileAtomic(file, value) {
@@ -856,6 +1082,9 @@ loadSavedMessages();
 loadSavedReports();
 loadSavedTransactions();
 loadSavedCensorshipLogs();
+loadSavedReferralLinks();
+loadSavedBlockedAttempts();
+loadSavedChatInvites();
 
 // ==========================================
 // MIDDLEWARE
@@ -879,10 +1108,40 @@ app.use((req, res, next) => {
             saveReportsNow();
             saveTransactionsNow();
             saveCensorshipNow();
+            saveReferralLinksNow();
+            saveBlockedAttemptsNow();
+            saveChatInvitesNow();
         });
     }
     next();
 });
+
+// Referral visit tracking: ?ref=CODE increments clicks once per visit,
+// stores the code in a cookie + session and tells the browser to save it in localStorage.
+const REFERRAL_SCRIPT = `<script>
+(function () {
+  if (window.fymRefInit) return;
+  window.fymRefInit = true;
+  try {
+    var params = new URLSearchParams(window.location.search);
+    var ref = params.get('ref');
+    if (ref) {
+      localStorage.setItem('fym_ref', ref);
+      document.cookie = 'fym_ref=' + encodeURIComponent(ref) + '; path=/; max-age=' + (60*60*24*30) + '; SameSite=Lax';
+    }
+    document.addEventListener('DOMContentLoaded', function () {
+      var form = document.getElementById('registerForm');
+      if (!form) return;
+      var stored = ref || localStorage.getItem('fym_ref') || (document.cookie.match(/(?:^|;\\s*)fym_ref=([^;]+)/) || [])[1] || '';
+      if (stored) {
+        stored = decodeURIComponent(stored);
+        var field = form.querySelector('input[name="ref_code"]');
+        if (field) field.value = stored;
+      }
+    });
+  } catch (e) {}
+})();
+</script>`;
 
 // Global incoming-message sound helper, injected into every server-rendered page.
 // Plays the existing /sounds/message-notification.wav, unlocks on first user gesture
@@ -1375,6 +1634,9 @@ app.use((req, res, next) => {
                     html = html.replace(/<body([^>]*)>/i, '<body$1>' + backBtn.replace('class="back-button"', 'class="back-button back-floating"'));
                 }
             }
+            if (!html.includes('fymRefInit')) {
+                html = html.replace('</body>', REFERRAL_SCRIPT + '\n</body>');
+            }
             return originalSend(html);
         }
         return originalSend(body);
@@ -1452,6 +1714,20 @@ const sessionMiddleware = session({
     cookie: { maxAge: 7 * 24 * 60 * 60 * 1000 }
 });
 app.use(sessionMiddleware);
+
+app.use((req, res, next) => {
+    if (req.method === 'GET' && req.query && req.query.ref && req.session) {
+        const link = getReferralByCode(req.query.ref);
+        if (link && link.is_active) {
+            link.clicks = (Number(link.clicks) || 0) + 1;
+            saveReferralLinksNow();
+            req.session.referralCode = link.code;
+            res.cookie('fym_ref', link.code, { maxAge: 30 * 24 * 60 * 60 * 1000, sameSite: 'lax' });
+        }
+    }
+    next();
+});
+
 // Share the login session with Socket.IO so real-time sounds only reach the
 // signed-in user (socket.request.session.userId).
 io.engine.use(sessionMiddleware);
@@ -2743,17 +3019,20 @@ function sendRealtimeMessage(message, receiverId) {
     return result;
 }
 
-// Check if female can see male (must be assigned AND male sent message first)
+// Check if female can see male: either admin-assigned (male messaged first) or
+// she sent him an automatic romantic chat invite and can continue that chat.
 function canFemaleSeeMale(femaleId, maleId) {
+    const male = users.find(u => u.id === maleId);
+    if (!male || !isProfileActive(male)) return false;
+
+    const femaleSentInvite = messages.some(m => m.from === femaleId && m.to === maleId && m.isInvite);
+    if (femaleSentInvite) return true;
+
     // Check if admin assigned this male to female AND the match is switched on
     const assignment = adminAssignments.find(a =>
         a.femaleId === femaleId && a.maleId === maleId && isAssignmentActive(a)
     );
     if (!assignment) return false;
-
-    // A profile switched off by the admin is not visible/chat-able
-    const male = users.find(u => u.id === maleId);
-    if (!male || !isProfileActive(male)) return false;
 
     // Check if male sent message to female first
     const maleSentMessage = messages.find(m => m.from === maleId && m.to === femaleId);
@@ -4160,6 +4439,12 @@ const globalStyles = `
     .verify-banner-close svg { width: 18px; height: 18px; }
     .google-handoff { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: var(--md-radius-md); background: var(--md-surface-container, #f1eefb); border: 1px solid var(--md-outline-variant); margin-bottom: 18px; font-size: 13.5px; color: var(--md-on-surface); }
     .google-handoff svg { flex: 0 0 auto; }
+    .support-contact-strip { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; text-align: center; margin: 18px auto 0; padding: 11px 16px; max-width: 720px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.22); color: #fff; font-size: 13.5px; }
+    .support-contact-strip svg { flex: 0 0 auto; width: 17px; height: 17px; }
+    .support-contact-strip a { color: #fff; font-weight: 700; text-decoration: underline; }
+    .google-auth-wrap { margin-top: 16px; }
+    .google-auth-note { margin: 8px 0 0; text-align: center; font-size: 12px; color: var(--md-on-surface-variant); line-height: 1.5; }
+    .google-auth-note a { font-weight: 700; }
 
     @media (max-width: 600px) {
         .settings-shell { padding: 24px 14px 44px; }
@@ -5550,6 +5835,60 @@ const globalStyles = `
     }
 `;
 
+// Shared "Sign in with Google" control for the pre-signup and auth pages.
+// When GOOGLE_CLIENT_ID is configured the real Google Identity Services button is
+// rendered; otherwise the option stays visible with a clear setup/support message.
+function renderGoogleSignIn(refCode = '') {
+    const refQuery = refCode ? `?ref=${encodeURIComponent(refCode)}` : '';
+    if (!GOOGLE_CLIENT_ID) {
+        return `
+            <div class="google-auth-wrap">
+                <button type="button" class="btn btn-outline google-auth-btn js-google-pending" style="width:100%; display:flex; align-items:center; justify-content:center; gap:10px; font-weight:700;">
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.65l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.84 14.11a6.6 6.6 0 0 1 0-4.22V7.05H2.18a11 11 0 0 0 0 9.9l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15A11 11 0 0 0 2.18 7.05l3.66 2.84c.87-2.6 3.3-4.51 6.16-4.51z"/></svg>
+                    Continue with Google
+                </button>
+                <p class="google-auth-note">Google sign-in requires a configured Google Client ID. Need help? Email <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</p>
+                <script>
+                document.addEventListener('click', function (e) {
+                    if (!e.target.closest('.js-google-pending')) return;
+                    if (window.fymToast) window.fymToast('Google sign-in is not configured yet. Please sign up with email or contact ${SUPPORT_EMAIL}.', 'error');
+                });
+                </script>
+            </div>`;
+    }
+    return `
+        <div class="google-auth-wrap">
+            <div style="display:flex;align-items:center;gap:12px;margin:18px 0 14px;color:var(--md-on-surface-variant);font-size:12.5px;">
+                <span style="flex:1;height:1px;background:var(--md-outline-variant);"></span>or continue with<span style="flex:1;height:1px;background:var(--md-outline-variant);"></span>
+            </div>
+            <div style="display:flex;justify-content:center;">
+                <div id="g_id_onload" data-client_id="${GOOGLE_CLIENT_ID}" data-callback="onGoogleCredential" data-auto_prompt="false"></div>
+                <div class="g_id_signin" data-type="standard" data-theme="outline" data-text="signin_with" data-shape="pill" data-size="large" data-logo_alignment="left"></div>
+            </div>
+            <script src="https://accounts.google.com/gsi/client" async defer></script>
+            <script>
+                function onGoogleCredential(response) {
+                    fetch('/auth/google', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ credential: response.credential })
+                    })
+                    .then(function (r) { return r.json(); })
+                    .then(function (d) { if (d && d.redirect) { window.location = d.redirect; } else { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); } })
+                    .catch(function () { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); });
+                }
+            </script>
+        </div>`;
+}
+
+function renderSupportContact() {
+    return `
+        <div class="support-contact-strip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m4 7 8 6 8-6"></path></svg>
+            <span>Questions or need help? Reach our support team at <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></span>
+        </div>`;
+}
+
 function getFooter() {
     return `
     <footer class="site-footer">
@@ -5572,7 +5911,7 @@ function getFooter() {
                 </div>
                 <div class="footer-col">
                     <h4>Need help?</h4>
-                    <a href="mailto:findyourmatch6187@gmail.com"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m4 7 8 6 8-6"></path></svg> findyourmatch6187@gmail.com</a>
+                    <a href="mailto:${SUPPORT_EMAIL}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m4 7 8 6 8-6"></path></svg> ${SUPPORT_EMAIL}</a>
                     <p><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg> 24/7 support available</p>
                 </div>
             </div>
@@ -5786,9 +6125,11 @@ app.get('/', (req, res) => {
                 </div>
             ` : `
                 <div class="hero-actions">
-                    <a href="/register" class="btn btn-primary btn-lg">Start matching</a>
+                    <a href="/welcome${req.query.ref ? '?ref=' + encodeURIComponent(String(req.query.ref)) : ''}" class="btn btn-primary btn-lg">Start matching</a>
                     <a href="/login" class="btn btn-outline btn-lg">Sign in</a>
                 </div>
+                ${renderGoogleSignIn(req.query.ref ? String(req.query.ref) : '')}
+                ${renderSupportContact()}
             `}
         </div>
     </section>
@@ -5877,8 +6218,52 @@ app.get('/api/front-profiles', (req, res) => {
     });
 });
 
+// PRE-SIGNUP WELCOME PAGE: support contact email + Google sign-in option
+app.get('/welcome', (req, res) => {
+    const refCode = req.query.ref ? String(req.query.ref).trim() : '';
+    const refQuery = refCode ? '?ref=' + encodeURIComponent(refCode) : '';
+    res.send(`
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#1b1f3a">
+    <title>Welcome - FindYourMatch</title>
+    <style>${globalStyles}</style>
+</head>
+<body class="auth-page">
+    <div class="auth-card narrow" style="text-align:center;">
+        <div class="auth-brand">
+            <span class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 8.8c0 5.2-8.8 10.3-8.8 10.3S3.2 14 3.2 8.8A4.7 4.7 0 0 1 12 6.1a4.7 4.7 0 0 1 8.8 2.7Z"></path></svg>
+            </span>
+            <span class="auth-brand-name">FindYourMatch</span>
+        </div>
+        <h2 class="auth-title">A warmer way to meet someone real</h2>
+        <p class="auth-subtitle">Create your profile in about two minutes, or continue with your Google account. Genuine people, thoughtful conversations, and no endless swiping.</p>
+
+        <a href="/register${refQuery}" class="btn btn-primary auth-submit" style="display:flex; text-decoration:none;">Create your free account</a>
+        ${renderGoogleSignIn(refCode)}
+
+        <div class="google-handoff" style="justify-content:center; margin: 22px 0 0;">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m4 7 8 6 8-6"></path></svg>
+            <span>Need help or have a question? Contact support: <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></span>
+        </div>
+        <p class="auth-footer-link">Already have an account? <a href="/login">Sign in</a></p>
+    </div>
+</body>
+</html>
+    `);
+});
+
 // REGISTRATION
 app.get('/register', (req, res) => {
+    const currentYear = new Date().getFullYear();
+    const dobYearOptions = Array.from({ length: 101 }, (_, i) => currentYear - i)
+        .map(y => `<option value="${y}">${y}</option>`).join('');
+    const dobMonthOptions = DOB_MONTHS.map((m, i) => `<option value="${i + 1}">${m}</option>`).join('');
+    const dobDayOptions = Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
     const g = (req.query.google === '1' && req.session.pendingGoogle) ? req.session.pendingGoogle : null;
     const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const gName = g ? esc(g.name) : '';
@@ -5916,6 +6301,25 @@ app.get('/register', (req, res) => {
         ${gBanner}
 
         <form method="POST" action="/register" enctype="multipart/form-data" id="registerForm">
+            <!-- Gender is required first: it decides which signup checks apply -->
+            <div class="form-group">
+                <label>Gender *</label>
+                <select name="gender" required id="genderSelect">
+                    <option value="">Select</option>
+                    <option value="female">Female</option>
+                    <option value="male">Male</option>
+                </select>
+                <p class="gender-note" id="genderNote"></p>
+            </div>
+
+            <!-- Referral + device / geo signals collected for male anti-fraud checks -->
+            <input type="hidden" name="ref_code" id="refCodeInput" value="">
+            <input type="hidden" name="device_id" id="deviceIdInput" value="">
+            <input type="hidden" name="timezone" id="timezoneInput" value="">
+            <input type="hidden" name="gps_lat" id="gpsLatInput" value="">
+            <input type="hidden" name="gps_lng" id="gpsLngInput" value="">
+            <input type="hidden" name="gps_status" id="gpsStatusInput" value="unavailable">
+
             <div class="grid grid-2">
                 <div class="form-group">
                     <label>Full Name *</label>
@@ -5927,17 +6331,22 @@ app.get('/register', (req, res) => {
                 </div>
                 ${passwordFields}
                 <div class="form-group">
-                    <label>Age *</label>
-                    <input type="number" name="age" min="18" max="100" required>
-                </div>
-                <div class="form-group">
-                    <label>Gender *</label>
-                    <select name="gender" required id="genderSelect">
-                        <option value="">Select</option>
-                        <option value="female">Female</option>
-                        <option value="male">Male</option>
-                    </select>
-                    <p class="gender-note" id="genderNote"></p>
+                    <label>Date of Birth *</label>
+                    <div class="dob-selects" style="display:grid; grid-template-columns:1fr 1.2fr 0.8fr; gap:8px;">
+                        <select name="dob_month" id="dobMonth" required aria-label="Birth month">
+                            <option value="">Month</option>
+                            ${dobMonthOptions}
+                        </select>
+                        <select name="dob_day" id="dobDay" required aria-label="Birth day">
+                            <option value="">Day</option>
+                            ${dobDayOptions}
+                        </select>
+                        <select name="dob_year" id="dobYear" required aria-label="Birth year">
+                            <option value="">Year</option>
+                            ${dobYearOptions}
+                        </select>
+                    </div>
+                    <p class="gender-note" id="dobNote">You must be at least 18 years old.</p>
                 </div>
                 <div class="form-group">
                     <label>Location (City) *</label>
@@ -5991,7 +6400,8 @@ app.get('/register', (req, res) => {
             <button type="submit" class="btn btn-primary auth-submit">Start matching</button>
         </form>
 
-        <p class="auth-footer-link">Already have an account? <a href="/login">Sign in</a></p>
+        ${renderGoogleSignIn(req.query.ref ? String(req.query.ref) : '')}
+        <p class="auth-footer-link">Already have an account? <a href="/login">Sign in</a> &middot; Need help? <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></p>
     </div>
 
     <script>
@@ -6017,30 +6427,210 @@ app.get('/register', (req, res) => {
             }
         }
 
-        document.getElementById('genderSelect').addEventListener('change', function() {
+        // Hardware/browser fingerprint (stable per browser profile)
+        function getDeviceId() {
+            try {
+                var stored = localStorage.getItem('fym_device_id');
+                if (stored) return stored;
+                var raw = [
+                    navigator.userAgent || '',
+                    navigator.platform || '',
+                    (navigator.hardwareConcurrency || ''),
+                    (navigator.deviceMemory || ''),
+                    screen.width + 'x' + screen.height + 'x' + screen.colorDepth,
+                    Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+                    (navigator.languages || []).join(','),
+                    localStorage.getItem('fym_device_salt') || (function () {
+                        var s = Math.random().toString(36).slice(2) + Date.now().toString(36);
+                        localStorage.setItem('fym_device_salt', s);
+                        return s;
+                    })()
+                ].join('|');
+                var hash = 5381;
+                for (var i = 0; i < raw.length; i++) hash = ((hash << 5) + hash + raw.charCodeAt(i)) >>> 0;
+                var id = 'dev_' + hash.toString(16) + '_' + Math.abs(raw.length * 2654435761).toString(16);
+                localStorage.setItem('fym_device_id', id);
+                return id;
+            } catch (e) { return 'dev_unknown'; }
+        }
+
+        document.getElementById('deviceIdInput').value = getDeviceId();
+        document.getElementById('timezoneInput').value = (Intl.DateTimeFormat().resolvedOptions().timeZone || '');
+
+        // Date of birth: keep day options valid for the chosen month/year and show derived age
+        var dobMonth = document.getElementById('dobMonth');
+        var dobDay = document.getElementById('dobDay');
+        var dobYear = document.getElementById('dobYear');
+        var dobNote = document.getElementById('dobNote');
+        function daysInMonth(year, month) {
+            if (!year || !month) return 31;
+            return new Date(parseInt(year, 10), parseInt(month, 10), 0).getDate();
+        }
+        function refreshDob() {
+            var maxDay = daysInMonth(dobYear.value, dobMonth.value);
+            Array.from(dobDay.options).forEach(function (opt) {
+                if (opt.value) opt.disabled = parseInt(opt.value, 10) > maxDay;
+            });
+            if (dobDay.value && parseInt(dobDay.value, 10) > maxDay) dobDay.value = '';
+            if (dobYear.value && dobMonth.value && dobDay.value) {
+                var y = parseInt(dobYear.value, 10), m = parseInt(dobMonth.value, 10), d = parseInt(dobDay.value, 10);
+                var now = new Date();
+                var age = now.getFullYear() - y;
+                if (now.getMonth() < m - 1 || (now.getMonth() === m - 1 && now.getDate() < d)) age--;
+                dobNote.textContent = age >= 18 ? 'Age: ' + age + ' years' : 'You must be at least 18 years old to register.';
+                dobNote.className = 'gender-note ' + (age >= 18 ? 'is-success' : 'is-info');
+            } else {
+                dobNote.textContent = 'You must be at least 18 years old.';
+                dobNote.className = 'gender-note';
+            }
+        }
+        dobMonth.addEventListener('change', refreshDob);
+        dobYear.addEventListener('change', refreshDob);
+        dobDay.addEventListener('change', refreshDob);
+        refreshDob();
+
+        var gpsRequested = false;
+        function requestGps() {
+            if (gpsRequested || !navigator.geolocation) return;
+            gpsRequested = true;
+            navigator.geolocation.getCurrentPosition(
+                function (pos) {
+                    document.getElementById('gpsLatInput').value = pos.coords.latitude;
+                    document.getElementById('gpsLngInput').value = pos.coords.longitude;
+                    document.getElementById('gpsStatusInput').value = 'granted';
+                },
+                function () {
+                    document.getElementById('gpsStatusInput').value = 'denied';
+                },
+                { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 }
+            );
+        }
+
+        var genderSelect = document.getElementById('genderSelect');
+        function applyGender() {
+            const value = genderSelect.value;
             const note = document.getElementById('genderNote');
             note.className = 'gender-note';
-            if (this.value === 'male') {
+            if (value === 'male') {
                 note.textContent = 'You get ${CONFIG.TRIAL_DAYS} days FREE trial, then coins are needed for chat & photos.';
                 note.classList.add('is-info');
-            } else if (this.value === 'female') {
+                requestGps();
+            } else if (value === 'female') {
                 note.textContent = 'You get FREE unlimited chat. Admin will assign matches to you.';
                 note.classList.add('is-success');
             } else {
                 note.textContent = '';
             }
-        });
+        }
+        genderSelect.addEventListener('change', applyGender);
+        applyGender();
     </script>
 </body>
 </html>
     `);
 });
 
+function extractReferralCode(req) {
+    if (req.body && req.body.ref_code && String(req.body.ref_code).trim()) {
+        return String(req.body.ref_code).trim();
+    }
+    const cookies = String(req.headers && req.headers.cookie || '');
+    const match = cookies.match(/(?:^|;\s*)fym_ref=([^;]+)/);
+    if (match) {
+        try { return decodeURIComponent(match[1]); } catch (e) { return match[1]; }
+    }
+    return (req.session && req.session.referralCode) || '';
+}
+
 app.post('/register', upload.array('photos', CONFIG.MAX_PROFILE_PHOTOS), async (req, res) => {
-    const { name, age, gender, location, country, bio, occupation, interests, lookingFor } = req.body;
+    const { name, gender, location, country, bio, occupation, interests, lookingFor } = req.body;
+    const age = calculateAgeFromDob(req.body.dob_year, req.body.dob_month, req.body.dob_day);
+    if (age === null || age < 18 || age > 100) {
+        return sendToastRedirect(req, res, 'Please enter a valid date of birth (you must be 18 or older).', 'error', '/register');
+    }
     const email = normalizeEmail(req.body.email);
     const password = normalizePassword(req.body.password);
-    
+    const signupIp = getClientIp(req);
+    const deviceId = String(req.body.device_id || '').trim();
+    const timezone = String(req.body.timezone || '').trim();
+    const gpsStatus = String(req.body.gps_status || 'unavailable').trim();
+    const gpsLat = req.body.gps_lat;
+    const gpsLng = req.body.gps_lng;
+
+    const referralLink = getReferralByCode(extractReferralCode(req));
+    const activeReferral = referralLink && referralLink.is_active ? referralLink : null;
+    const promoterName = activeReferral ? activeReferral.promoter_name : '';
+
+    const blockSignup = (reason, extra = {}) => {
+        logBlockedAttempt(Object.assign({
+            promoter_name: promoterName,
+            ip_address: signupIp,
+            detected_country: '',
+            timezone: timezone,
+            is_vpn: false,
+            reason: reason,
+            device_id: deviceId,
+            email: email
+        }, extra));
+        return sendToastRedirect(req, res, reason, 'error', '/register');
+    };
+
+    if (gender !== 'male' && gender !== 'female') {
+        return blockSignup('Please select Gender (Male / Female) first.', { reason: 'Gender not selected or invalid' });
+    }
+
+    let detectedCountry = '';
+    let signupIsVpn = false;
+
+    if (gender === 'male') {
+        // 1. Timezone / GPS gate (browser-side signal, enforced server-side from hidden fields)
+        const ngTimezone = isNigeriaTimezone(timezone);
+        const ngGps = isGpsInNigeria(gpsLat, gpsLng);
+        if (ngTimezone) {
+            return blockSignup('Sign-up blocked: Nigeria timezone (Africa/Lagos / WAT) detected.', { detected_country: 'NG' });
+        }
+        if (gpsStatus === 'denied' || gpsStatus !== 'granted') {
+            return blockSignup('Sign-up blocked: location permission denied or GPS could not be verified.', { detected_country: ngGps ? 'NG' : '' });
+        }
+        if (ngGps) {
+            return blockSignup('Sign-up blocked: GPS location is inside Nigeria.', { detected_country: 'NG' });
+        }
+
+        // 2. Backend IP / VPN check via ProxyCheck.io or IPinfo (IP_CHECK_API_KEY)
+        if (!IP_CHECK_API_KEY) {
+            console.warn('[signup] IP_CHECK_API_KEY not configured; IP/VPN check skipped.');
+        } else {
+            const ipRisk = await lookupIpRisk(signupIp);
+            detectedCountry = ipRisk.countryCode || '';
+            signupIsVpn = !!ipRisk.isVpn;
+            if (ipRisk.error) console.warn('[signup] IP check error:', ipRisk.error);
+            if (detectedCountry === 'NG') {
+                return blockSignup('Sign-up blocked: Nigerian IP address detected.', { detected_country: 'NG', is_vpn: signupIsVpn });
+            }
+            if (signupIsVpn) {
+                return blockSignup('Sign-up blocked: VPN, proxy or data center IP detected.', { detected_country: detectedCountry, is_vpn: true });
+            }
+        }
+
+        // 3. Device fingerprint: block duplicate accounts and devices previously seen in Nigeria
+        if (!deviceId || deviceId === 'dev_unknown') {
+            return blockSignup('Sign-up blocked: device fingerprint could not be generated.', { detected_country: detectedCountry, is_vpn: signupIsVpn });
+        }
+        const duplicateDeviceUser = users.find(u => u.device_id && u.device_id === deviceId);
+        if (duplicateDeviceUser) {
+            return blockSignup('Sign-up blocked: this device is already linked to an existing account.', { detected_country: detectedCountry, is_vpn: signupIsVpn });
+        }
+        const previouslyInNigeria = blockedAttempts.find(b =>
+            b.device_id === deviceId &&
+            (b.detected_country === 'NG' || b.timezone === 'Africa/Lagos' || /Nigeria|Lagos|GPS/i.test(String(b.reason || '')))
+        );
+        if (previouslyInNigeria) {
+            return blockSignup('Sign-up blocked: this device was previously seen in Nigeria.', { detected_country: 'NG', is_vpn: signupIsVpn });
+        }
+
+    }
+    // Female users bypass all location, VPN, and device/geo checks.
+
     if (users.find(u => normalizeEmail(u.email) === email)) {
         return sendToastRedirect(req, res, 'That email is already registered. Try signing in instead.', 'error', '/register');
     }
@@ -6070,8 +6660,18 @@ app.post('/register', upload.array('photos', CONFIG.MAX_PROFILE_PHOTOS), async (
         isTrialActive: gender === 'male',
         trialStart: gender === 'male' ? new Date() : null,
         photo: mainPhoto,
-        photos: photos
+        photos: photos,
+        referred_by_link_id: activeReferral ? activeReferral.id : null,
+        referred_by_name: promoterName || null,
+        signup_ip: signupIp,
+        detected_country: detectedCountry,
+        device_id: deviceId
     });
+
+    if (activeReferral) {
+        activeReferral.signups_count = (Number(activeReferral.signups_count) || 0) + 1;
+        saveReferralLinksNow();
+    }
     
     users.push(newUser);
 
@@ -6184,29 +6784,8 @@ app.get('/login', (req, res) => {
             </div>
             <button type="submit" class="btn btn-primary auth-submit">Sign in</button>
         </form>
-        ${GOOGLE_CLIENT_ID ? `
-            <div style="display:flex;align-items:center;gap:12px;margin:22px 0 16px;color:var(--md-on-surface-variant);font-size:12.5px;">
-                <span style="flex:1;height:1px;background:var(--md-outline-variant);"></span>or continue with<span style="flex:1;height:1px;background:var(--md-outline-variant);"></span>
-            </div>
-            <div style="display:flex;justify-content:center;">
-                <div id="g_id_onload" data-client_id="${GOOGLE_CLIENT_ID}" data-callback="onGoogleCredential" data-auto_prompt="false"></div>
-                <div class="g_id_signin" data-type="standard" data-theme="outline" data-text="signin_with" data-shape="pill" data-size="large" data-logo_alignment="left"></div>
-            </div>
-            <script src="https://accounts.google.com/gsi/client" async defer></script>
-            <script>
-                function onGoogleCredential(response) {
-                    fetch('/auth/google', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ credential: response.credential })
-                    })
-                    .then(function (r) { return r.json(); })
-                    .then(function (d) { if (d && d.redirect) { window.location = d.redirect; } else { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); } })
-                    .catch(function () { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); });
-                }
-            </script>
-        ` : ''}
-        <p class="auth-footer-link">New to FindYourMatch? <a href="/register">Create your free account</a></p>
+        ${renderGoogleSignIn()}
+        <p class="auth-footer-link">New to FindYourMatch? <a href="/register">Create your free account</a> &middot; Need help? <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></p>
     </div>
     <script>
     (function () {
@@ -6499,9 +7078,9 @@ app.get('/dashboard', requireAuth, (req, res) => {
             if (maleSentFirst) chatPartners.add(male.id);
         });
 
-        // Also include males female has replied to
+        // Also include males female has replied to or sent a chat invite to
         messages.forEach(m => {
-            if (m.from === user.id && assigned.some(x => x.male.id === m.to)) {
+            if (m.from === user.id && (m.isInvite || assigned.some(x => x.male.id === m.to))) {
                 chatPartners.add(m.to);
             }
         });
@@ -7749,6 +8328,8 @@ function renderAdminNav(active) {
         link('/admin/reports', 'reports', 'Reports', `<svg ${s}><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>`) +
         link('/admin/censorship', 'censorship', 'Censorship', `<svg ${s}><path d="M12 3 4 6v6c0 5 3.4 7.8 8 9 4.6-1.2 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>`) +
         link('/admin/chats', 'chats', 'Chats', `<svg ${s}><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H7l-4 3v-6.2A7.5 7.5 0 1 1 20 11.5Z"/></svg>`) +
+        link('/admin/referrals', 'referrals', 'Referral Links', `<svg ${s}><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg>`) +
+        link('/admin/fraud-logs', 'fraud-logs', 'Fraud Logs', `<svg ${s}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="M12 8v4M12 16h.01"/></svg>`) +
         link('/admin/notifications', 'notifications', 'Notify', `<svg ${s}><path d="M3 11v2a1 1 0 0 0 1 1h2l3.5 3.5a1 1 0 0 0 1.7-.7V7.2a1 1 0 0 0-1.7-.7L6 10H4a1 1 0 0 0-1 1Z"/><path d="M16 8.5a4 4 0 0 1 0 7"/><path d="M18.5 6a7.5 7.5 0 0 1 0 12"/></svg>`);
 
     return `
@@ -10727,10 +11308,14 @@ app.post('/admin/photos/delete', requireAdmin, (req, res) => {
 
 // ADMIN: USERS
 app.get('/admin/users', requireAdmin, (req, res) => {
-    const { gender, verified, search } = req.query;
+    const { gender, verified, search, promoter } = req.query;
     
     let filteredUsers = users.filter(u => u.role === 'user');
     
+    if (promoter) {
+        if (promoter === 'direct') filteredUsers = filteredUsers.filter(u => !u.referred_by_name);
+        else filteredUsers = filteredUsers.filter(u => u.referred_by_name === promoter);
+    }
     if (gender) filteredUsers = filteredUsers.filter(u => u.gender === gender);
     if (verified === 'true') filteredUsers = filteredUsers.filter(u => u.isVerified);
     if (verified === 'false') filteredUsers = filteredUsers.filter(u => !u.isVerified);
@@ -10767,6 +11352,9 @@ app.get('/admin/users', requireAdmin, (req, res) => {
                 </td>
                 <td>${u.age}</td>
                 <td>${u.location}</td>
+                <td>
+                    <span class="status-chip ${u.referred_by_name ? 'is-info' : 'is-neutral'}">${u.referred_by_name ? escapeHtmlBasic(u.referred_by_name) : 'Direct'}</span>
+                </td>
                 <td>
                     ${u.gender === 'male' ? `
                         <div>
@@ -10850,6 +11438,14 @@ app.get('/admin/users', requireAdmin, (req, res) => {
                     </select>
                 </div>
                 <div class="form-group">
+                    <label>Referred By</label>
+                    <select name="promoter">
+                        <option value="">All</option>
+                        <option value="direct" ${promoter === 'direct' ? 'selected' : ''}>Direct</option>
+                        ${referralLinks.map(r => `<option value="${escapeHtmlBasic(r.promoter_name)}" ${promoter === r.promoter_name ? 'selected' : ''}>${escapeHtmlBasic(r.promoter_name)}</option>`).join('')}
+                    </select>
+                </div>
+                <div class="form-group">
                     <label>Search</label>
                     <input type="text" name="search" placeholder="Name, email, location..." value="${search || ''}">
                 </div>
@@ -10868,18 +11464,216 @@ app.get('/admin/users', requireAdmin, (req, res) => {
                         <th>Gender</th>
                         <th>Age</th>
                         <th>Location</th>
+                        <th>Referred By</th>
                         <th>Status</th>
                         <th>Account</th>
                         <th>Actions</th>
                     </tr>
                 </thead>
                 <tbody>
-                    ${userRows || '<tr class="empty-row"><td colspan="7">No users found</td></tr>'}
+                    ${userRows || '<tr class="empty-row"><td colspan="8">No users found</td></tr>'}
                 </tbody>
             </table>
         </div>
     </div>
     ${renderSwitchScript()}
+</body>
+</html>
+    `);
+});
+
+// ADMIN: REFERRAL LINKS
+app.get('/admin/referrals', requireAdmin, (req, res) => {
+    const baseUrl = (process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    const rows = referralLinks.map(link => {
+        const fullUrl = `${baseUrl}/?ref=${encodeURIComponent(link.code)}`;
+        return `
+            <tr>
+                <td><strong>${esc(link.promoter_name)}</strong><div class="table-user-sub">${esc(link.code)}</div></td>
+                <td>
+                    <div style="display:flex; align-items:center; gap:8px; max-width:420px;">
+                        <input type="text" readonly value="${esc(fullUrl)}" class="referral-url-input" style="flex:1; min-width:180px; font-size:12.5px; padding:6px 8px;" aria-label="Referral URL for ${esc(link.promoter_name)}">
+                        <button type="button" class="btn btn-xs btn-outline js-copy-referral" data-url="${esc(fullUrl)}">Copy</button>
+                    </div>
+                </td>
+                <td>${Number(link.clicks) || 0}</td>
+                <td>${Number(link.signups_count) || 0}</td>
+                <td>
+                    <form method="POST" action="/admin/referrals/${link.id}/toggle" class="js-switch-form" data-profile-id="ref-${link.id}" data-on-toast="Link activated" data-off-toast="Link deactivated">
+                        <input type="hidden" name="enabled" value="${link.is_active ? '0' : '1'}">
+                        <input type="hidden" name="redirect" value="/admin/referrals">
+                        <span class="profile-state-label" data-profile-state-for="ref-${link.id}" data-on-label="Active" data-off-label="Inactive">${link.is_active ? 'Active' : 'Inactive'}</span>
+                        <button type="submit" class="switch${link.is_active ? ' is-on' : ''}" role="switch" aria-checked="${link.is_active ? 'true' : 'false'}" aria-label="Toggle link for ${esc(link.promoter_name)}" title="Toggle link">
+                            <span class="switch-track"></span>
+                        </button>
+                    </form>
+                </td>
+            </tr>`;
+    }).join('');
+
+    res.send(`
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#1b1f3a">
+    <title>Referral Links - Admin</title>
+    <style>${globalStyles}</style>
+</head>
+<body>
+    ${renderAdminNav('referrals')}
+
+    <div class="container admin-shell">
+        <div class="admin-head">
+            <h2 class="admin-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg>
+                Referral Links
+            </h2>
+            <p class="admin-subtitle">Generate unique tracking links for promoters. Clicks and sign-ups are tracked automatically.</p>
+        </div>
+
+        <div class="admin-card" style="margin-bottom:20px;">
+            <form method="POST" action="/admin/referrals/generate" style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+                <div class="form-group" style="flex:1; min-width:220px; margin-bottom:0;">
+                    <label for="promoterName">Promoter Name *</label>
+                    <input type="text" id="promoterName" name="promoter_name" placeholder="e.g. Sarah Marketing" required maxlength="80">
+                </div>
+                <button type="submit" class="btn btn-primary">Generate Link</button>
+            </form>
+        </div>
+
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Promoter Name</th>
+                        <th>Referral URL</th>
+                        <th>Clicks</th>
+                        <th>Signups</th>
+                        <th>Active</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rows || '<tr class="empty-row"><td colspan="5">No referral links yet</td></tr>'}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    ${renderSwitchScript()}
+    <script>
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest('.js-copy-referral');
+        if (!btn) return;
+        var url = btn.getAttribute('data-url');
+        function done() {
+            if (window.fymToast) window.fymToast('Referral link copied!', 'success');
+            else { btn.textContent = 'Copied!'; setTimeout(function () { btn.textContent = 'Copy'; }, 1500); }
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).then(done).catch(function () { fallback(); });
+        } else fallback();
+        function fallback() {
+            var input = btn.parentNode.querySelector('.referral-url-input');
+            if (!input) return;
+            input.select();
+            try { document.execCommand('copy'); done(); } catch (err) {}
+        }
+    });
+    </script>
+</body>
+</html>
+    `);
+});
+
+app.post('/admin/referrals/generate', requireAdmin, (req, res) => {
+    const promoterName = String(req.body.promoter_name || '').trim();
+    if (!promoterName) {
+        return sendToastRedirect(req, res, 'Promoter name is required.', 'error', '/admin/referrals');
+    }
+    const code = generateReferralCode(promoterName);
+    referralLinks.unshift({
+        id: referralLinkIdCounter++,
+        promoter_name: promoterName,
+        code: code,
+        clicks: 0,
+        signups_count: 0,
+        is_active: true,
+        created_at: new Date()
+    });
+    saveReferralLinksNow();
+    return sendToastRedirect(req, res, `Referral link generated for ${promoterName}.`, 'success', '/admin/referrals');
+});
+
+app.post('/admin/referrals/:id/toggle', requireAdmin, (req, res) => {
+    const link = referralLinks.find(r => r.id === parseInt(req.params.id, 10));
+    if (!link) {
+        if (wantsJsonResponse(req)) return res.status(404).json({ ok: false, error: 'Link not found' });
+        return res.redirect('/admin/referrals');
+    }
+    const raw = req.body.enabled;
+    const active = raw === undefined ? !link.is_active : (raw === '1' || raw === 'true' || raw === 'on');
+    link.is_active = active;
+    saveReferralLinksNow();
+    if (wantsJsonResponse(req)) return res.json({ ok: true, active: active });
+    return res.redirect(safeLocalRedirect(req.body.redirect, '/admin/referrals'));
+});
+
+// ADMIN: FRAUD LOGS (blocked sign-up attempts)
+app.get('/admin/fraud-logs', requireAdmin, (req, res) => {
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const rows = blockedAttempts.map(b => `
+        <tr>
+            <td><strong>${esc(b.promoter_name || 'Direct')}</strong><div class="table-user-sub">${new Date(b.created_at).toLocaleString()}</div></td>
+            <td>${esc(b.ip_address || '-')}</td>
+            <td>${esc(b.detected_country || '-')}</td>
+            <td>${esc(b.timezone || '-')}</td>
+            <td><span class="status-chip ${b.is_vpn ? 'is-blocked' : 'is-neutral'}">${b.is_vpn ? 'VPN / Proxy' : 'No VPN'}</span></td>
+            <td>${esc(b.reason || '')}</td>
+        </tr>`).join('');
+
+    res.send(`
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#1b1f3a">
+    <title>Fraud Logs - Admin</title>
+    <style>${globalStyles}</style>
+</head>
+<body>
+    ${renderAdminNav('fraud-logs')}
+
+    <div class="container admin-shell">
+        <div class="admin-head">
+            <h2 class="admin-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="M12 8v4M12 16h.01"/></svg>
+                Fraud Logs
+            </h2>
+            <p class="admin-subtitle">${blockedAttempts.length} blocked sign-up attempt${blockedAttempts.length === 1 ? '' : 's'} recorded (male anti-VPN &amp; geo-blocking).</p>
+        </div>
+
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Promoter Name</th>
+                        <th>IP Address</th>
+                        <th>Country</th>
+                        <th>Timezone</th>
+                        <th>VPN Status</th>
+                        <th>Reason</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rows || '<tr class="empty-row"><td colspan="6">No blocked attempts recorded</td></tr>'}
+                </tbody>
+            </table>
+        </div>
+    </div>
 </body>
 </html>
     `);
@@ -12617,8 +13411,112 @@ app.get('/health', (req, res) => {
     res.status(200).send('OK');
 });
 
+// ==========================================
+// RANDOMISED ROMANTIC CHAT INVITES
+// Every active female profile sends up to 5 romantic chat invites per hour to
+// active male users. Invites are spread at random intervals and dispatched one
+// at a time so females never fire all at once.
+// ==========================================
+const ROMANTIC_INVITE_TEMPLATES = [
+    'Hey {male}, your profile made me smile tonight. Would you like to start a little conversation with me?',
+    'Hi {male}, I loved reading your profile. Tell me, what does a perfect Sunday look like for you?',
+    '{male}, I have a feeling we might click. Want to trade a few messages and see where it goes?',
+    'Hello {male}! I was hoping to meet someone thoughtful like you. How has your day been?',
+    'Hey {male}, something about your profile caught my eye. Care to share your favourite way to spend an evening?',
+    'Hi {male}, I am {female} and I would love to get to know you a little better. What are you passionate about?',
+    '{male}, I am sending you a little hello because I think we could have a lovely chat. What is on your mind today?',
+    'Hey {male}, I am curious about you. If we could grab coffee right now, what would we talk about?',
+    'Hi {male}, I like the energy I get from your profile. Shall we start with something simple - what makes you laugh?',
+    'Hello {male}! Sometimes the best connections start with one small message. Want to see if we have chemistry?',
+    '{male}, I would love to hear the story behind your best memory. Want to chat for a few minutes?',
+    'Hey {male}, you seem like someone worth knowing. I am around if you feel like a warm, easy conversation.',
+    'Hi {male}, I am looking for a genuine connection and your profile stood out. How are you doing?',
+    '{male}, a little romantic hello from me to you. What is one thing you would love to experience this year?',
+    'Hey {male}, I think a great conversation is the start of everything good. Want to say hi?'
+];
+
+function randomBetween(min, max) {
+    return min + Math.random() * (max - min);
+}
+
+function pickRomanticInviteText(male, female) {
+    const template = ROMANTIC_INVITE_TEMPLATES[Math.floor(Math.random() * ROMANTIC_INVITE_TEMPLATES.length)];
+    return template
+        .replace(/\{male\}/g, String(male.name || 'there').split(' ')[0])
+        .replace(/\{female\}/g, String(female.name || '').split(' ')[0]);
+}
+
+function sendRomanticChatInvite(female, male) {
+    const text = pickRomanticInviteText(male, female);
+    const message = {
+        from: female.id,
+        to: male.id,
+        type: 'text',
+        text: text,
+        originalText: text,
+        censored: false,
+        read: false,
+        cost: 0,
+        isInvite: true,
+        time: new Date()
+    };
+    messages.push(message);
+    const now = Date.now();
+    chatInviteLog.push({ femaleId: female.id, maleId: male.id, sentAt: now, text: text });
+    if (chatInviteLog.length > 3000) chatInviteLog = chatInviteLog.slice(-3000);
+
+    createNotification(male.id, 'message', `Romantic chat invite from ${female.name}`, { fromUserId: female.id, isInvite: true });
+    const soundResult = triggerNotificationSound(male.id);
+    message.notificationSound = soundResult;
+    sendRealtimeMessage(message, male.id);
+    saveMessagesNow();
+    saveChatInvitesNow();
+}
+
+function processRomanticChatInvites() {
+    const now = Date.now();
+    const females = users.filter(u => u.gender === 'female' && u.role === 'user' && !u.isBlocked && isProfileActive(u));
+    const males = users.filter(u => u.gender === 'male' && u.role === 'user' && !u.isBlocked && isProfileActive(u));
+    if (!females.length || !males.length) return;
+
+    // Stagger initial due times so female profiles never start at the same moment.
+    const activeFemaleIds = new Set(females.map(f => f.id));
+    for (const key of chatInviteNextDue.keys()) {
+        if (!activeFemaleIds.has(key)) chatInviteNextDue.delete(key);
+    }
+    females.forEach(f => {
+        if (!chatInviteNextDue.has(f.id)) {
+            chatInviteNextDue.set(f.id, now + randomBetween(Math.min(3000, CHAT_INVITE_START_MAX_MS / 2), CHAT_INVITE_START_MAX_MS));
+        }
+    });
+
+    // Small random skip adds irregularity to the cadence.
+    if (Math.random() < 0.2) return;
+
+    const dueFemales = females.filter(f => {
+        if (chatInviteNextDue.get(f.id) > now) return false;
+        const sentThisHour = chatInviteLog.filter(e => e.femaleId === f.id && e.sentAt > now - CHAT_INVITE_WINDOW_MS).length;
+        return sentThisHour < CHAT_INVITES_PER_HOUR;
+    });
+    if (!dueFemales.length) return;
+
+    // Send at most one invite per tick: guaranteed no simultaneous bursts.
+    const female = dueFemales[Math.floor(Math.random() * dueFemales.length)];
+    const recentMaleIds = new Set(chatInviteLog
+        .filter(e => e.femaleId === female.id && e.sentAt > now - 2 * CHAT_INVITE_WINDOW_MS)
+        .map(e => e.maleId));
+    let malePool = males.filter(m => !recentMaleIds.has(m.id));
+    if (!malePool.length) malePool = males;
+    const male = malePool[Math.floor(Math.random() * malePool.length)];
+
+    sendRomanticChatInvite(female, male);
+    // 5 invites per 60 minutes => ~12 min average, with random jitter per female.
+    chatInviteNextDue.set(female.id, now + randomBetween(8 * 60 * 1000, 16 * 60 * 1000));
+}
+
 // START SERVER
 if (require.main === module) {
+    setInterval(processRomanticChatInvites, CHAT_INVITE_TICK_MS);
     server.listen(PORT, () => {
         console.log('╔════════════════════════════════════════╗');
         console.log('║     💕 FINDYOURMATCH IS LIVE! 💕       ║');
