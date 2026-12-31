@@ -58,6 +58,10 @@ const BANK_TRANSFERS_FILE = require('path').join(DATA_DIR, 'bank-transfers.json'
 const FAVORITES_FILE = require('path').join(DATA_DIR, 'favorites.json');
 const NOTIFICATIONS_FILE = require('path').join(DATA_DIR, 'notifications.json');
 const ALBUMS_FILE = require('path').join(DATA_DIR, 'albums.json');
+const MESSAGES_FILE = require('path').join(DATA_DIR, 'messages.json');
+const REPORTS_FILE = require('path').join(DATA_DIR, 'reports.json');
+const TRANSACTIONS_FILE = require('path').join(DATA_DIR, 'transactions.json');
+const CENSORSHIP_FILE = require('path').join(DATA_DIR, 'censorship-logs.json');
 
 const app = express();
 // Behind Render's (or any) reverse proxy: honour x-forwarded-proto/host so
@@ -685,6 +689,64 @@ function loadSavedAlbums() {
     }
 }
 
+function loadSavedMessages() {
+    try {
+        if (!fs.existsSync(MESSAGES_FILE)) return;
+        const parsed = JSON.parse(fs.readFileSync(MESSAGES_FILE, 'utf8'));
+        if (!Array.isArray(parsed)) return;
+        messages.length = 0;
+        messages.push(...parsed.filter(m => m && m.from && m.to && m.time).map(m => Object.assign({}, m, {
+            time: new Date(m.time)
+        })));
+    } catch (err) {
+        console.warn('Could not load saved messages:', err.message);
+    }
+}
+
+function loadSavedReports() {
+    try {
+        if (!fs.existsSync(REPORTS_FILE)) return;
+        const parsed = JSON.parse(fs.readFileSync(REPORTS_FILE, 'utf8'));
+        if (!Array.isArray(parsed)) return;
+        reports.length = 0;
+        reports.push(...parsed.map(r => Object.assign({}, r, {
+            createdAt: r.createdAt ? new Date(r.createdAt) : new Date(),
+            reviewedAt: r.reviewedAt ? new Date(r.reviewedAt) : null
+        })));
+    } catch (err) {
+        console.warn('Could not load saved reports:', err.message);
+    }
+}
+
+function loadSavedTransactions() {
+    try {
+        if (!fs.existsSync(TRANSACTIONS_FILE)) return;
+        const parsed = JSON.parse(fs.readFileSync(TRANSACTIONS_FILE, 'utf8'));
+        if (!Array.isArray(parsed)) return;
+        transactions.length = 0;
+        transactions.push(...parsed.map(t => Object.assign({}, t, {
+            createdAt: t.createdAt ? new Date(t.createdAt) : new Date(),
+            reviewedAt: t.reviewedAt ? new Date(t.reviewedAt) : null
+        })));
+    } catch (err) {
+        console.warn('Could not load saved gift card transactions:', err.message);
+    }
+}
+
+function loadSavedCensorshipLogs() {
+    try {
+        if (!fs.existsSync(CENSORSHIP_FILE)) return;
+        const parsed = JSON.parse(fs.readFileSync(CENSORSHIP_FILE, 'utf8'));
+        if (!Array.isArray(parsed)) return;
+        censorshipLogs.length = 0;
+        censorshipLogs.push(...parsed.map(c => Object.assign({}, c, {
+            timestamp: c.timestamp ? new Date(c.timestamp) : new Date()
+        })));
+    } catch (err) {
+        console.warn('Could not load saved moderation logs:', err.message);
+    }
+}
+
 // Write JSON atomically (temp file + rename) so a restart or concurrent read
 // can never observe a half-written data file.
 function writeJsonFileAtomic(file, value) {
@@ -743,6 +805,38 @@ function saveAlbumsNow() {
         console.warn('⚠️  Could not save albums:', err.message);
     }
 }
+function saveMessagesNow() {
+    try {
+        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+        writeJsonFileAtomic(MESSAGES_FILE, messages);
+    } catch (err) {
+        console.warn('Could not save messages:', err.message);
+    }
+}
+function saveReportsNow() {
+    try {
+        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+        writeJsonFileAtomic(REPORTS_FILE, reports);
+    } catch (err) {
+        console.warn('Could not save reports:', err.message);
+    }
+}
+function saveTransactionsNow() {
+    try {
+        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+        writeJsonFileAtomic(TRANSACTIONS_FILE, transactions);
+    } catch (err) {
+        console.warn('Could not save gift card transactions:', err.message);
+    }
+}
+function saveCensorshipNow() {
+    try {
+        if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+        writeJsonFileAtomic(CENSORSHIP_FILE, censorshipLogs);
+    } catch (err) {
+        console.warn('Could not save moderation logs:', err.message);
+    }
+}
 function scheduleSaveUsers() {
     if (saveUsersTimer) return;
     saveUsersTimer = setTimeout(() => {
@@ -758,6 +852,10 @@ loadSavedCryptoPayments();
 loadSavedFavorites();
 loadSavedNotifications();
 loadSavedAlbums();
+loadSavedMessages();
+loadSavedReports();
+loadSavedTransactions();
+loadSavedCensorshipLogs();
 
 // ==========================================
 // MIDDLEWARE
@@ -777,6 +875,10 @@ app.use((req, res, next) => {
             savePaymentsNow();
             saveSocialNow();
             saveAlbumsNow();
+            saveMessagesNow();
+            saveReportsNow();
+            saveTransactionsNow();
+            saveCensorshipNow();
         });
     }
     next();
@@ -1194,6 +1296,35 @@ function renderSwitchScript() {
 </script>`;
 }
 
+const responsiveTableScript = `
+<script>
+(function () {
+  function fymLabelTables() {
+    var tables = document.querySelectorAll('.table-wrap table.data-table');
+    for (var i = 0; i < tables.length; i++) {
+      var table = tables[i];
+      var head = table.querySelector('thead');
+      if (!head) continue;
+      var labels = [];
+      var ths = head.querySelectorAll('th');
+      for (var j = 0; j < ths.length; j++) labels.push((ths[j].textContent || '').trim());
+      if (!labels.length) continue;
+      table.classList.add('has-head');
+      var rows = table.querySelectorAll('tbody tr');
+      for (var r = 0; r < rows.length; r++) {
+        var cells = rows[r].querySelectorAll('td');
+        if (cells.length === 1 && cells[0].classList.contains('empty-row')) continue;
+        for (var c = 0; c < cells.length; c++) {
+          if (labels[c]) cells[c].setAttribute('data-label', labels[c]);
+        }
+      }
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fymLabelTables);
+  else fymLabelTables();
+})();
+</script>`;
+
 app.use((req, res, next) => {
     const originalSend = res.send.bind(res);
     res.send = function(body) {
@@ -1203,7 +1334,7 @@ app.use((req, res, next) => {
                 html = html.replace('<head>', '<head>\n    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">\n    <meta name="theme-color" content="#e8465f">\n    <meta name="apple-mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">\n    <meta name="mobile-web-app-capable" content="yes">');
             }
             if (!html.includes('link rel="manifest"')) {
-                html = html.replace('</head>', '    <link rel="manifest" href="/manifest.json">\n    <link rel="apple-touch-icon" href="/icon-192.png">\n</head>');
+                html = html.replace('</head>', '    <link rel="manifest" href="/manifest.json">\n    <link rel="icon" type="image/png" href="/logo.png">\n    <link rel="apple-touch-icon" href="/icon-192.png">\n</head>');
             }
             if (!html.includes('fymSoundInit')) {
                 const soundUserId = req.session && req.session.userId ? req.session.userId : null;
@@ -1214,6 +1345,9 @@ app.use((req, res, next) => {
             }
             if (!html.includes('fymFavInit')) {
                 html = html.replace('</body>', globalFavScript + '\n</body>');
+            }
+            if (html.includes('class="data-table"') && !html.includes('fymLabelTables')) {
+                html = html.replace('</body>', responsiveTableScript + '\n</body>');
             }
             if (!html.includes('serviceWorker.register')) {
                 html = html.replace('</body>', '\n<script>\n  if (\'serviceWorker\' in navigator) {\n    window.addEventListener(\'load\', () => {\n      navigator.serviceWorker.register(\'/sw.js\').catch(err => console.log(\'PWA registration failed:\', err));\n    });\n  }\n</script>\n</body>');
@@ -3108,7 +3242,29 @@ const globalStyles = `
         box-shadow: 0 0 0 3px rgba(67, 85, 185, 0.18);
     }
     input::placeholder, textarea::placeholder { color: #9a9aa6; }
-    input[type="file"] { padding: 10px; cursor: pointer; }
+    input[type="file"] {
+        padding: 7px 10px; cursor: pointer; font-size: 13.5px; line-height: 1.35;
+        min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    }
+    input[type="file"]::file-selector-button {
+        -webkit-appearance: none; appearance: none;
+        margin: 0 10px 0 0; padding: 8px 14px; min-height: 36px;
+        border: 0; border-radius: 999px;
+        background: var(--md-primary-container); color: var(--md-primary-dark);
+        font: inherit; font-weight: 700; font-size: 13px; line-height: 1.2;
+        cursor: pointer; transition: background .15s ease, color .15s ease;
+    }
+    input[type="file"]:hover::file-selector-button,
+    input[type="file"]:focus-visible::file-selector-button {
+        background: var(--md-primary); color: #fff;
+    }
+    .photo-upload-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+    .photo-upload-form input[type="file"] { flex: 1 1 220px; width: auto; min-width: 0; }
+    .photo-upload-form .btn { flex: 0 0 auto; }
+    @media (max-width: 480px) {
+        .photo-upload-form input[type="file"] { flex-basis: 100%; }
+        .photo-upload-form .btn { flex: 1 1 100%; }
+    }
 
     /* Search bar */
     .search-bar { position: relative; margin-bottom: 28px; }
@@ -4123,8 +4279,12 @@ const globalStyles = `
     .admin-quicknav { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 34px; }
     .admin-quicknav .btn { flex: 1; min-width: 190px; justify-content: center; }
 
-    .table-wrap { width: 100%; overflow-x: auto; background: var(--md-surface); border: 1px solid var(--md-outline-variant); border-radius: var(--md-radius-lg); box-shadow: var(--md-elev-1); -webkit-overflow-scrolling: touch; }
-    .data-table { width: 100%; border-collapse: collapse; min-width: 640px; }
+    .table-wrap { width: 100%; overflow-x: auto; background: var(--md-surface); border: 1px solid var(--md-outline-variant); border-radius: var(--md-radius-lg); box-shadow: var(--md-elev-1); -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+    .table-wrap table.data-table { display: table; width: max-content; min-width: 100%; max-width: none; overflow: visible; }
+    .data-table { width: 100%; border-collapse: collapse; min-width: 700px; }
+    .data-table .admin-actions { flex-wrap: nowrap; }
+    .data-table th, .data-table td { white-space: nowrap; }
+    .data-table .table-user { min-width: 190px; }
     .data-table thead th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--md-on-surface-variant); font-weight: 750; padding: 14px 16px; border-bottom: 1px solid var(--md-outline-variant); background: var(--md-surface-dim); white-space: nowrap; }
     .data-table tbody td { padding: 14px 16px; border-bottom: 1px solid var(--md-surface-variant); font-size: 14px; color: var(--md-on-surface); vertical-align: middle; }
     .data-table tbody tr:last-child td { border-bottom: 0; }
@@ -4148,9 +4308,11 @@ const globalStyles = `
     .status-chip.is-neutral { background: var(--md-surface-high); color: var(--md-on-surface-variant); }
 
     .assign-chip { display: inline-flex; align-items: center; gap: 8px; background: var(--md-primary-container); color: var(--md-primary-dark); padding: 7px 8px 7px 14px; border-radius: var(--md-radius-full); font-size: 13px; font-weight: 600; }
-    .assign-chip button { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 50%; background: rgba(163, 31, 31, 0.12); color: var(--md-danger); cursor: pointer; }
-    .assign-chip button:hover { background: var(--md-danger); color: #fff; }
-    .assign-chip button svg { width: 13px; height: 13px; }
+    .assign-chip button { position: relative; display: grid; place-items: center; width: 44px; height: 44px; margin: -10px -10px -10px -4px; border: 0; border-radius: 50%; background: transparent; color: var(--md-danger); cursor: pointer; transition: color .15s ease; }
+    .assign-chip button::before { content: ''; position: absolute; width: 22px; height: 22px; border-radius: 50%; background: rgba(163, 31, 31, 0.12); transition: background .15s ease; }
+    .assign-chip button:hover, .assign-chip button:focus-visible { color: #fff; outline: none; }
+    .assign-chip button:hover::before, .assign-chip button:focus-visible::before { background: var(--md-danger); }
+    .assign-chip button svg { position: relative; z-index: 1; width: 13px; height: 13px; }
     .assign-chips { display: flex; flex-wrap: wrap; gap: 9px; }
     .assign-empty { color: var(--md-on-surface-variant); font-size: 13px; margin: 0; }
     .assign-form { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -4387,8 +4549,9 @@ const globalStyles = `
 
     @media (max-width: 768px) {
         .admin-navbar .nav-content { min-height: 0; height: auto; padding-top: 10px; padding-bottom: 10px; row-gap: 8px; }
-        .admin-nav-links { width: 100%; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 4px; }
-        .admin-nav-link { white-space: nowrap; }
+        .admin-nav-links { width: 100%; overflow-x: visible; flex-wrap: wrap; padding-bottom: 0; gap: 4px; }
+        .admin-nav-link { white-space: nowrap; padding: 7px 10px; font-size: 13px; gap: 5px; }
+        .admin-nav-link svg { width: 15px; height: 15px; }
         .admin-shell { padding: 24px 14px 48px; }
         .admin-quicknav .btn { min-width: 100%; }
         .fact-grid { grid-template-columns: 1fr 1fr; }
@@ -4990,8 +5153,47 @@ const globalStyles = `
     .dashboard-columns > *, .package-grid > *, .filter-form > *, .chat-send-row > *,
     .chat-composer-toolbar > *, .chat-composer-tools > * { min-width: 0; }
     .hero h1, .profile-card h3, .dashboard-profile-content h3, .chat-partner-name { overflow-wrap: anywhere; }
-    .data-table { min-width: 560px; }
+    .data-table, .table-wrap table.data-table { min-width: 640px; max-width: none; }
     .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+    /* Admin data tables become readable stacked cards on phones */
+    @media (max-width: 640px) {
+        .table-wrap:has(.data-table.has-head) {
+            overflow-x: visible; background: transparent; border: 0; border-radius: 0; box-shadow: none;
+        }
+        .data-table.has-head,
+        .table-wrap table.data-table.has-head {
+            display: block; width: 100%; min-width: 0; max-width: 100%; border-collapse: separate;
+        }
+        .data-table.has-head thead { display: none; }
+        .data-table.has-head tbody { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+        .data-table.has-head tbody tr {
+            display: block; width: 100%; padding: 4px 16px;
+            background: var(--md-surface); border: 1px solid var(--md-outline-variant);
+            border-radius: 18px; box-shadow: var(--md-elev-1);
+        }
+        .data-table.has-head tbody tr:hover { background: var(--md-surface); }
+        .data-table.has-head tbody td {
+            display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+            width: auto; padding: 11px 0; border: 0; border-bottom: 1px solid var(--md-surface-variant);
+            white-space: normal; text-align: right; font-size: 14px; overflow-wrap: anywhere;
+        }
+        .data-table.has-head tbody td:last-child { border-bottom: 0; }
+        .data-table.has-head tbody td::before {
+            content: attr(data-label); flex: 0 0 auto; max-width: 42%; text-align: left;
+            font-size: 11px; font-weight: 750; letter-spacing: .6px; text-transform: uppercase;
+            color: var(--md-on-surface-variant); padding-top: 2px;
+        }
+        .data-table.has-head tbody td:not([data-label])::before { display: none; }
+        .data-table.has-head tbody td > .table-user { flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+        .data-table.has-head tbody td > .table-user:has(.avatar-placeholder) { flex-direction: row; align-items: center; text-align: left; }
+        .data-table.has-head tbody td .table-user-name,
+        .data-table.has-head tbody td .table-user-sub { white-space: normal; }
+        .data-table.has-head tbody td .admin-actions { justify-content: flex-end; flex-wrap: wrap; }
+        .data-table.has-head tbody td.empty-row { display: block; text-align: center; padding: 26px 12px; }
+        .data-table.has-head tbody td.empty-row::before { display: none; }
+        .data-table.has-head tbody tr:has(td.empty-row) { border: 0; box-shadow: none; background: transparent; padding: 0; }
+    }
     .admin-quicknav .btn { min-width: min(190px, 100%); }
     .assign-form select { min-width: min(200px, 100%); }
     .form-group[style*="min-width"], .assign-form [style*="min-width"], .admin-shell [style*="min-width"] { min-width: 0 !important; }
@@ -6642,7 +6844,14 @@ app.get('/male-profile/:id', requireAuth, (req, res) => {
         function showLightbox(photo) {
             const overlay = document.createElement('div');
             overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.9);display:flex;align-items:center;justify-content:center;z-index:3000;cursor:pointer;padding:16px;';
-            overlay.innerHTML = '<img src="/uploads/' + photo + '" alt="Shared photo" onerror="this.onerror=null; this.style.background=\\'#f0f2f5\\'; this.style.minWidth=\\'200px\\'; this.style.minHeight=\\'200px\\';" style="max-width:100%;max-height:100%;border-radius:16px;object-fit:contain;">';
+            const rawPhoto = String(photo || '');
+            const photoUrl = /^(https?:)?\/\//i.test(rawPhoto) || /^(data:|\/)/i.test(rawPhoto) ? rawPhoto : '/uploads/' + rawPhoto;
+            const lightboxImg = document.createElement('img');
+            lightboxImg.src = photoUrl;
+            lightboxImg.alt = 'Shared photo';
+            lightboxImg.style.cssText = 'max-width:100%;max-height:100%;border-radius:16px;object-fit:contain;';
+            lightboxImg.onerror = function () { this.onerror = null; this.style.background = '#f0f2f5'; this.style.minWidth = '200px'; this.style.minHeight = '200px'; };
+            overlay.appendChild(lightboxImg);
             overlay.onclick = () => overlay.remove();
             document.body.appendChild(overlay);
         }
@@ -7100,7 +7309,14 @@ app.get('/profile/:id', requireAuth, (req, res) => {
         function showLightbox(photo) {
             const overlay = document.createElement('div');
             overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.9);display:flex;align-items:center;justify-content:center;z-index:3000;cursor:pointer;padding:16px;';
-            overlay.innerHTML = '<img src="/uploads/' + photo + '" alt="Shared photo" onerror="this.onerror=null; this.style.background=\\'#f0f2f5\\'; this.style.minWidth=\\'200px\\'; this.style.minHeight=\\'200px\\';" style="max-width:100%;max-height:100%;border-radius:16px;object-fit:contain;">';
+            const rawPhoto = String(photo || '');
+            const photoUrl = /^(https?:)?\/\//i.test(rawPhoto) || /^(data:|\/)/i.test(rawPhoto) ? rawPhoto : '/uploads/' + rawPhoto;
+            const lightboxImg = document.createElement('img');
+            lightboxImg.src = photoUrl;
+            lightboxImg.alt = 'Shared photo';
+            lightboxImg.style.cssText = 'max-width:100%;max-height:100%;border-radius:16px;object-fit:contain;';
+            lightboxImg.onerror = function () { this.onerror = null; this.style.background = '#f0f2f5'; this.style.minWidth = '200px'; this.style.minHeight = '200px'; };
+            overlay.appendChild(lightboxImg);
             overlay.onclick = () => overlay.remove();
             document.body.appendChild(overlay);
         }
@@ -7586,8 +7802,8 @@ app.get('/account', requireAuth, (req, res) => {
                     `).join('')}
                 </div>
                 ${user.photos.length < CONFIG.MAX_PROFILE_PHOTOS ? `
-                    <form method="POST" action="/account/photos" enctype="multipart/form-data" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                        <input type="file" name="photos" accept="image/*" multiple required style="flex: 1; min-width: 180px;">
+                    <form method="POST" action="/account/photos" enctype="multipart/form-data" class="photo-upload-form">
+                        <input type="file" name="photos" accept="image/*" multiple required>
                         <button type="submit" class="btn btn-primary btn-sm">Add Photos</button>
                     </form>
                     <p class="settings-note">You can add up to ${CONFIG.MAX_PROFILE_PHOTOS} photos. The first photo is your main profile picture.</p>
@@ -8588,7 +8804,14 @@ app.get('/chat/:userId', requireAuth, (req, res) => {
         function showLightbox(photo) {
             const overlay = document.createElement('div');
             overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.9);display:flex;align-items:center;justify-content:center;z-index:3000;cursor:pointer;padding:16px;';
-            overlay.innerHTML = '<img src="/uploads/' + photo + '" alt="Shared photo" onerror="this.onerror=null; this.style.background=\\'#f0f2f5\\'; this.style.minWidth=\\'200px\\'; this.style.minHeight=\\'200px\\';" style="max-width:100%;max-height:100%;border-radius:16px;object-fit:contain;">';
+            const rawPhoto = String(photo || '');
+            const photoUrl = /^(https?:)?\/\//i.test(rawPhoto) || /^(data:|\/)/i.test(rawPhoto) ? rawPhoto : '/uploads/' + rawPhoto;
+            const lightboxImg = document.createElement('img');
+            lightboxImg.src = photoUrl;
+            lightboxImg.alt = 'Shared photo';
+            lightboxImg.style.cssText = 'max-width:100%;max-height:100%;border-radius:16px;object-fit:contain;';
+            lightboxImg.onerror = function () { this.onerror = null; this.style.background = '#f0f2f5'; this.style.minWidth = '200px'; this.style.minHeight = '200px'; };
+            overlay.appendChild(lightboxImg);
             overlay.onclick = () => overlay.remove();
             document.body.appendChild(overlay);
         }
@@ -9704,8 +9927,8 @@ app.get('/admin', requireAdmin, (req, res) => {
                 `).join('')}
             </div>
             ${adminUser.photos.length < CONFIG.MAX_PROFILE_PHOTOS ? `
-                <form method="POST" action="/admin/photos" enctype="multipart/form-data" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                    <input type="file" name="photos" accept="image/*" multiple required style="flex: 1; min-width: 180px;">
+                <form method="POST" action="/admin/photos" enctype="multipart/form-data" class="photo-upload-form">
+                    <input type="file" name="photos" accept="image/*" multiple required>
                     <button type="submit" class="btn btn-primary btn-sm">Add Photos</button>
                 </form>
             ` : '<p class="settings-note">Maximum photos reached.</p>'}
@@ -10554,8 +10777,8 @@ app.get('/admin/users', requireAdmin, (req, res) => {
         </div>
 
         <div class="admin-card">
-            <form method="GET" action="/admin/users" class="filter-form" style="display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end;">
-                <div class="form-group" style="margin:0;">
+            <form method="GET" action="/admin/users" class="filter-form">
+                <div class="form-group">
                     <label>Gender</label>
                     <select name="gender">
                         <option value="">All</option>
@@ -10563,7 +10786,7 @@ app.get('/admin/users', requireAdmin, (req, res) => {
                         <option value="male" ${gender === 'male' ? 'selected' : ''}>Male</option>
                     </select>
                 </div>
-                <div class="form-group" style="margin:0;">
+                <div class="form-group">
                     <label>Verified</label>
                     <select name="verified">
                         <option value="">All</option>
@@ -10571,12 +10794,14 @@ app.get('/admin/users', requireAdmin, (req, res) => {
                         <option value="false" ${verified === 'false' ? 'selected' : ''}>Unverified</option>
                     </select>
                 </div>
-                <div class="form-group" style="margin:0; flex:1; min-width:200px;">
+                <div class="form-group">
                     <label>Search</label>
                     <input type="text" name="search" placeholder="Name, email, location..." value="${search || ''}">
                 </div>
-                <button type="submit" class="btn btn-primary btn-sm">Filter</button>
-                <a href="/admin/users" class="btn btn-outline btn-sm">Clear</a>
+                <div class="filter-actions">
+                    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+                    <a href="/admin/users" class="btn btn-outline btn-sm">Clear</a>
+                </div>
             </form>
         </div>
 
@@ -10639,7 +10864,8 @@ app.get('/admin/users/:id/view', requireAdmin, (req, res) => {
         <div class="admin-card">
             <div class="admin-user-head">
                 <div class="profile-avatar">
-                    ${user.photo ? `<img src="/uploads/${user.photo}" alt="${user.name}">${svgUser}` : svgUser}
+                    ${mainPhoto(user) ? `<img src="${photoSrc(user)}" alt="${user.name}" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';">` : ''}
+                    <div style="${mainPhoto(user) ? 'display:none;' : ''}width:100%;height:100%;place-items:center;">${svgUser}</div>
                 </div>
                 <div>
                     <h2 class="admin-title" style="margin-bottom:6px;">${user.name} ${user.isVerified ? `<span class="status-chip is-verified">${svgVerified} Verified</span>` : ''}</h2>
@@ -11862,6 +12088,7 @@ io.on('connection', (socket) => {
         const message = messages.find(m => m.id === messageId || (m.time && m.time.getTime() === new Date(data.messageTime).getTime()));
         if (message && message.to === readerId) {
             message.read = true;
+            saveMessagesNow();
             
             // Broadcast to original sender
             broadcastReadReceipt(messageId, senderId, readerId);
@@ -12095,7 +12322,14 @@ app.get('/admin/chats/:user1/:user2', requireAdmin, (req, res) => {
         function showLightbox(photo) {
             const overlay = document.createElement('div');
             overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.9);display:flex;align-items:center;justify-content:center;z-index:3000;cursor:pointer;padding:16px;';
-            overlay.innerHTML = '<img src="/uploads/' + photo + '" alt="Shared photo" onerror="this.onerror=null; this.style.background=\\'#f0f2f5\\'; this.style.minWidth=\\'200px\\'; this.style.minHeight=\\'200px\\';" style="max-width:100%;max-height:100%;border-radius:16px;object-fit:contain;">';
+            const rawPhoto = String(photo || '');
+            const photoUrl = /^(https?:)?\/\//i.test(rawPhoto) || /^(data:|\/)/i.test(rawPhoto) ? rawPhoto : '/uploads/' + rawPhoto;
+            const lightboxImg = document.createElement('img');
+            lightboxImg.src = photoUrl;
+            lightboxImg.alt = 'Shared photo';
+            lightboxImg.style.cssText = 'max-width:100%;max-height:100%;border-radius:16px;object-fit:contain;';
+            lightboxImg.onerror = function () { this.onerror = null; this.style.background = '#f0f2f5'; this.style.minWidth = '200px'; this.style.minHeight = '200px'; };
+            overlay.appendChild(lightboxImg);
             overlay.onclick = () => overlay.remove();
             document.body.appendChild(overlay);
         }
@@ -12217,8 +12451,16 @@ app.get('/admin/notifications', requireAdmin, (req, res) => {
 
                 <div class="table-wrap" style="max-height:440px;overflow-y:auto;">
                     <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>User</th>
+                                <th>Notification</th>
+                                <th>Status</th>
+                                <th>Sent</th>
+                            </tr>
+                        </thead>
                         <tbody>
-                            ${notificationRows || '<tr><td class="empty-row">No notifications sent yet</td></tr>'}
+                            ${notificationRows || '<tr><td colspan="4" class="empty-row">No notifications sent yet</td></tr>'}
                         </tbody>
                     </table>
                 </div>
