@@ -4221,6 +4221,18 @@ const globalStyles = `
     .match-foot { text-align: right; }
 
     .assign-by-male { padding: 20px; }
+    .assign-global-search-card {
+        background: var(--md-surface);
+        border: 1px solid var(--md-outline-variant);
+        border-radius: var(--md-radius-lg, 18px);
+        padding: 16px;
+        margin-bottom: 20px;
+        box-shadow: var(--md-elev-1);
+    }
+    .assign-global-search-card .assign-search { margin-bottom: 8px; }
+    .assign-global-search-meta { margin: 0; color: var(--md-on-surface-variant); font-size: 12.5px; font-weight: 600; }
+    .assign-global-search-no-results { margin: 6px 0 0; color: var(--md-danger, #a31f1f); font-size: 13px; font-weight: 600; }
+    .assign-male-tab[hidden], .admin-card[hidden], .assign-global-search-no-results[hidden] { display: none !important; }
     .assign-by-male-head { margin-bottom: 14px; }
     .assign-by-male-head h3 { margin: 0 0 4px; font-size: 18px; }
     .assign-by-male-head p { margin: 0; color: var(--md-on-surface-variant); font-size: 13.5px; }
@@ -9770,9 +9782,13 @@ app.get('/admin/assignments', requireAdmin, (req, res) => {
             })
             .filter(Boolean);
         const assignedMales = assignedEntries.map(x => x.male);
+        const femaleSearchText = [
+            f.name, f.displayId || f.id, f.age, f.email || '', f.location || '',
+            ...assignedMales.flatMap(m => [m.name, m.displayId || m.id, m.email || '', m.location || ''])
+        ].join(' ').toLowerCase();
 
         return `
-            <div class="admin-card">
+            <div class="admin-card" data-assign-female-card data-search="${escapeHtmlBasic(femaleSearchText)}">
                 <div class="admin-card-head">
                     <div class="admin-card-person">
                         <div class="avatar-placeholder">
@@ -9845,6 +9861,12 @@ app.get('/admin/assignments', requireAdmin, (req, res) => {
             </div>
         `;
     }).join('');
+
+    const maleTabsHtml = males.map(m => {
+        const isSel = selectedMale && selectedMale.id === m.id;
+        const searchText = `${m.name} ${m.displayId || m.id} ${m.age} ${m.location || ''} ${m.email || ''}`.toLowerCase();
+        return `<button type="button" class="assign-male-tab${isSel ? ' active' : ''}" data-male-tab="${m.id}" data-search="${escapeHtmlBasic(searchText)}" role="tab" aria-selected="${isSel ? 'true' : 'false'}">${m.name}, ${m.age}</button>`;
+    }).join('');
     
     res.send(`
 <!DOCTYPE html>
@@ -9868,6 +9890,15 @@ app.get('/admin/assignments', requireAdmin, (req, res) => {
             <p class="admin-subtitle">Assign male users to female users, or pick a gentleman and switch several female profiles on/off for him. Females only see assigned males who message them first. Use the profile switches to turn any female or male profile on or off.</p>
         </div>
 
+        <div class="assign-global-search-card" role="search">
+            <div class="assign-search">
+                ${svgSearch}
+                <input type="search" id="assignGlobalSearch" placeholder="Search profiles by name, ID, email or location..." aria-label="Search assignment profiles" data-assign-global-search autocomplete="off">
+            </div>
+            <p class="assign-global-search-meta" data-assign-global-meta>Showing all ${males.length + females.length} profiles</p>
+            <p class="assign-global-search-no-results" data-assign-global-no-results hidden>No profiles match that search.</p>
+        </div>
+
         ${males.length === 0 || females.length === 0 ? '' : `
         <div class="admin-card assign-by-male" id="assign-by-male">
             <div class="assign-by-male-head">
@@ -9875,8 +9906,9 @@ app.get('/admin/assignments', requireAdmin, (req, res) => {
                 <p>Pick a gentleman, then use the switches to turn several female profiles on or off for him. On = assigned to him and visible in her dashboard.</p>
             </div>
             <div class="assign-male-tabs" role="tablist" aria-label="Choose a gentleman">
-                ${males.map(m => `<button type="button" class="assign-male-tab${selectedMale && selectedMale.id === m.id ? ' active' : ''}" data-male-tab="${m.id}" role="tab" aria-selected="${selectedMale && selectedMale.id === m.id ? 'true' : 'false'}">${m.name}, ${m.age}</button>`).join('')}
+                ${maleTabsHtml}
             </div>
+            <p class="assign-empty" data-male-no-results hidden>No gentlemen match that search.</p>
             ${malePanels}
         </div>
         `}
@@ -9907,6 +9939,11 @@ app.get('/admin/assignments', requireAdmin, (req, res) => {
         (function () {
             var tabs = Array.prototype.slice.call(document.querySelectorAll('[data-male-tab]'));
             var panels = Array.prototype.slice.call(document.querySelectorAll('[data-male-panel]'));
+            var globalInput = document.querySelector('[data-assign-global-search]');
+            var femaleCards = Array.prototype.slice.call(document.querySelectorAll('[data-assign-female-card]'));
+            var globalMeta = document.querySelector('[data-assign-global-meta]');
+            var globalNo = document.querySelector('[data-assign-global-no-results]');
+            var maleNo = document.querySelector('[data-male-no-results]');
             function activate(id) {
                 tabs.forEach(function (t) {
                     var on = t.getAttribute('data-male-tab') === id;
@@ -9920,6 +9957,44 @@ app.get('/admin/assignments', requireAdmin, (req, res) => {
             tabs.forEach(function (t) {
                 t.addEventListener('click', function () { activate(t.getAttribute('data-male-tab')); });
             });
+            function applyGlobalFilter() {
+                var q = globalInput ? globalInput.value.trim().toLowerCase() : '';
+                var matchedTabs = 0;
+                var matchedCards = 0;
+                tabs.forEach(function (t) {
+                    var match = !q || (t.getAttribute('data-search') || '').indexOf(q) !== -1;
+                    t.hidden = !match;
+                    if (match) matchedTabs++;
+                });
+                femaleCards.forEach(function (card) {
+                    var match = !q || (card.getAttribute('data-search') || '').indexOf(q) !== -1;
+                    card.hidden = !match;
+                    if (match) matchedCards++;
+                });
+                var visibleTabs = tabs.filter(function (t) { return !t.hidden; });
+                if (q) {
+                    if (visibleTabs.length) {
+                        var activeVisible = tabs.filter(function (t) { return t.classList.contains('active') && !t.hidden; })[0] || visibleTabs[0];
+                        activate(activeVisible.getAttribute('data-male-tab'));
+                    } else {
+                        panels.forEach(function (p) { p.hidden = true; });
+                    }
+                } else if (tabs.length) {
+                    var current = tabs.filter(function (t) { return t.classList.contains('active'); })[0] || tabs[0];
+                    activate(current.getAttribute('data-male-tab'));
+                }
+                var total = matchedTabs + matchedCards;
+                if (globalNo) globalNo.hidden = !(q && total === 0);
+                if (globalMeta) {
+                    if (!q) {
+                        globalMeta.textContent = 'Showing all ' + (tabs.length + femaleCards.length) + ' profiles';
+                    } else {
+                        globalMeta.textContent = total + ' profile' + (total === 1 ? '' : 's') + ' found (' + matchedTabs + ' ' + (matchedTabs === 1 ? 'gentleman' : 'gentlemen') + ', ' + matchedCards + ' female' + (matchedCards === 1 ? '' : 's') + ')';
+                    }
+                }
+                if (maleNo) maleNo.hidden = !(q && matchedTabs === 0 && matchedCards > 0);
+            }
+            if (globalInput) globalInput.addEventListener('input', applyGlobalFilter);
             document.querySelectorAll('[data-assign-search]').forEach(function (input) {
                 var panel = input.closest('[data-male-panel]');
                 if (!panel) return;
