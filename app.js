@@ -3466,67 +3466,82 @@ const globalStyles = `
     .chat-photo-cost svg { width: 15px; height: 15px; }
     .chat-photo-cost.is-free { color: var(--md-success); }
     .chat-photo-cost.is-paid { color: #b26a00; }
-    /* Compact reference-style composer: text box on top, photo tools + counter + Send below */
+    /* Standard single-row chat composer: photo tools, message field, send icon */
     .chat-send-row { display: none; }
     .chat-composer { width: 100%; min-width: 0; }
     .chat-composer-box {
-        display: flex; flex-direction: column; gap: 6px;
-        border: 1px solid #ecd9d6; border-radius: 16px; background: var(--md-surface);
-        padding: 8px 8px 6px; min-width: 0;
-        transition: border-color .15s ease, box-shadow .15s ease;
+        display: flex; align-items: flex-end; gap: 4px;
+        border: 1px solid #eadde0; border-radius: 26px;
+        background: #f6f2f4;
+        padding: 5px; min-width: 0;
+        transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
     }
-    .chat-composer-box:focus-within { border-color: var(--md-primary); box-shadow: 0 0 0 3px rgba(232, 70, 95, 0.12); }
+    .chat-composer-box:focus-within {
+        border-color: var(--md-primary); background: var(--md-surface);
+        box-shadow: 0 0 0 3px rgba(232, 70, 95, 0.12);
+    }
     .chat-input-container > .chat-composer { width: 100%; }
+    .chat-input-area .chat-photo-locked { margin: 0 0 8px; }
+    .chat-composer-tools {
+        display: flex; align-items: center; gap: 2px;
+        flex: 0 0 auto; min-width: 0;
+    }
+    .chat-composer-field {
+        position: relative; flex: 1 1 auto; min-width: 0;
+        display: flex; align-items: flex-end;
+    }
     .chat-send-input {
-        width: 100%; min-width: 0; padding: 4px 6px;
-        border: 0; border-radius: 10px;
-        font-family: inherit; font-size: 15px; background: transparent; color: var(--md-on-surface);
+        width: 100%; min-width: 0; padding: 10px 4px;
+        border: 0; border-radius: 0;
+        font-family: inherit; font-size: 16px; line-height: 1.4;
+        background: transparent; color: var(--md-on-surface);
     }
     textarea.chat-send-input {
-        flex: none; resize: none; min-height: 44px; line-height: 1.45;
-        max-height: 96px; overflow-y: auto; border-radius: 10px;
+        resize: none; min-height: 44px; max-height: 96px;
+        overflow-y: auto;
     }
+    .chat-send-input::placeholder { color: var(--md-on-surface-variant); opacity: .72; }
     .chat-send-input:focus { outline: none; border-color: transparent; box-shadow: none; }
-    .chat-composer-toolbar {
-        display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-        align-items: center; gap: 8px; min-width: 0;
-    }
-    .chat-composer-tools { display: flex; align-items: center; gap: 6px; min-width: 0; justify-self: start; }
     .chat-photo-upload-form { display: inline-flex; align-items: center; margin: 0; }
     .chat-tool-btn {
         position: relative; display: inline-flex; align-items: center; justify-content: center;
         width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0;
-        border: 1px solid transparent; border-radius: 12px; background: #fff3f5;
+        border: 0; border-radius: 50%; background: transparent;
         color: var(--md-primary); cursor: pointer; font-family: inherit;
         touch-action: manipulation; -webkit-tap-highlight-color: transparent;
         transition: background .15s ease, transform .15s ease;
     }
-    .chat-tool-btn:hover, .chat-tool-btn:focus-visible { background: var(--md-primary-container); outline: none; }
-    .chat-tool-btn:active { transform: scale(.95); }
-    .chat-tool-btn svg { width: 21px; height: 21px; }
+    .chat-tool-btn:hover, .chat-tool-btn:focus-visible { background: rgba(232, 70, 95, .1); outline: none; }
+    .chat-tool-btn:active { transform: scale(.94); }
+    .chat-tool-btn svg { width: 22px; height: 22px; }
     .chat-tool-badge {
-        position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px;
+        position: absolute; top: 2px; right: 2px; min-width: 17px; height: 17px; padding: 0 4px;
         border-radius: 999px; background: var(--md-primary); color: #fff;
-        font-size: 10.5px; font-weight: 800; line-height: 1; display: grid; place-items: center;
-        box-shadow: 0 0 0 2px var(--md-surface);
+        font-size: 10px; font-weight: 800; line-height: 1; display: grid; place-items: center;
+        box-shadow: 0 0 0 2px #f6f2f4;
     }
     .chat-tool-note {
         display: inline-flex; align-items: center; gap: 3px; min-width: 0;
-        font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        font-size: 11px; font-weight: 700; white-space: nowrap;
+        overflow: hidden; text-overflow: ellipsis;
     }
     .chat-tool-note svg { width: 12px; height: 12px; flex: 0 0 auto; }
     .chat-tool-note.is-free { color: var(--md-success); }
     .chat-tool-note.is-paid { color: #b26a00; }
     .chat-char-count {
-        justify-self: center; color: var(--md-on-surface-variant);
-        font-size: 11.5px; font-weight: 500; white-space: nowrap;
+        position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+        overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
     }
     .chat-send-btn {
-        justify-self: end; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-        min-height: 44px; padding: 0 14px; border-radius: 12px;
-        font-size: 13.5px; font-weight: 700; flex-shrink: 0; white-space: nowrap;
+        flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+        width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+        padding: 0; border-radius: 50%;
+        transition: opacity .15s ease, transform .15s ease;
     }
-    .chat-send-btn svg { width: 17px; height: 17px; flex: 0 0 auto; }
+    .chat-send-btn span { display: none; }
+    .chat-send-btn svg { width: 19px; height: 19px; flex: 0 0 auto; }
+    .chat-send-btn:disabled { opacity: .45; cursor: default; }
+    .chat-send-btn:not(:disabled):active { transform: scale(.94); }
     @media (max-width: 768px) {
         .chat-partner-status .last-seen { display: none; }
         .msg-photo { max-width: min(220px, 68vw); }
@@ -8296,7 +8311,7 @@ app.get('/chat/:userId', requireAuth, (req, res) => {
     <meta charset="UTF-8">
     <meta name="theme-color" content="#e8465f">
     <title>Chat with ${chatPartner.name}</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
     <style>${globalStyles}</style>
 </head>
 <body class="chat-page">
@@ -8337,20 +8352,20 @@ app.get('/chat/:userId', requireAuth, (req, res) => {
 
         <div class="chat-input-area">
             <div class="chat-input-container">
+                ${photoLockedNote}
                 <div class="chat-composer">
                     <div class="chat-composer-box">
-                        <textarea class="chat-send-input" name="message" form="chatSendForm" rows="1" placeholder="Type your message…" autocomplete="off" aria-label="Message"></textarea>
-                        ${photoLockedNote}
-                        <div class="chat-composer-toolbar">
-                            <div class="chat-composer-tools" role="group" aria-label="Photo attachments, photos only">
-                                ${photoTools}
-                            </div>
-                            <span class="chat-char-count" id="chatCharCount" aria-live="polite">0 symbols</span>
-                            <button type="submit" form="chatSendForm" class="btn btn-primary chat-send-btn" aria-label="Send message">
-                                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                                <span>Send</span>
-                            </button>
+                        <div class="chat-composer-tools" role="group" aria-label="Photo attachments, photos only">
+                            ${photoTools}
                         </div>
+                        <div class="chat-composer-field">
+                            <textarea class="chat-send-input" name="message" form="chatSendForm" rows="1" placeholder="Type a message…" autocomplete="off" enterkeyhint="send" aria-label="Message"></textarea>
+                            <span class="chat-char-count" id="chatCharCount" aria-live="polite">0 symbols</span>
+                        </div>
+                        <button type="submit" form="chatSendForm" class="btn btn-primary chat-send-btn" aria-label="Send message" title="Send message" disabled>
+                            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                            <span>Send</span>
+                        </button>
                     </div>
                     <form id="chatSendForm" class="chat-send-row" method="POST" action="/chat/${chatPartner.id}/send"></form>
                 </div>
@@ -8535,6 +8550,7 @@ app.get('/chat/:userId', requireAuth, (req, res) => {
         const sendForm = document.getElementById('chatSendForm') || document.querySelector('.chat-send-row');
         const sendBox = document.querySelector('textarea.chat-send-input');
         const charCount = document.getElementById('chatCharCount');
+        const sendBtn = document.querySelector('.chat-send-btn');
         if (sendForm && sendBox) {
             const isTouchDevice = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
             const updateCharCount = () => {
@@ -8542,10 +8558,14 @@ app.get('/chat/:userId', requireAuth, (req, res) => {
                 const len = sendBox.value.length;
                 charCount.textContent = len + (len === 1 ? ' symbol' : ' symbols');
             };
+            const updateSendState = () => {
+                if (sendBtn) sendBtn.disabled = sendBox.value.trim().length === 0;
+            };
             const autoGrow = () => {
                 sendBox.style.height = 'auto';
                 sendBox.style.height = Math.min(sendBox.scrollHeight, 96) + 'px';
                 updateCharCount();
+                updateSendState();
             };
             sendBox.addEventListener('input', autoGrow);
             sendBox.addEventListener('keydown', (e) => {
@@ -8553,7 +8573,7 @@ app.get('/chat/:userId', requireAuth, (req, res) => {
                 // Phone: Enter adds a new line. PC: Shift+Enter adds a new line, plain Enter sends.
                 if (isTouchDevice || e.shiftKey) return;
                 e.preventDefault();
-                sendForm.submit();
+                if (sendBox.value.trim()) sendForm.submit();
             });
             autoGrow();
         }
