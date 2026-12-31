@@ -4990,6 +4990,36 @@ const globalStyles = `
         .profile-hero { border-radius: 26px; }
     }
 
+    /* Admin quick access on the regular dashboard (visible on mobile too) */
+    .admin-access-card {
+        display: flex; align-items: center; justify-content: space-between; gap: 16px;
+        margin-bottom: 22px; padding: 16px 18px;
+        background: linear-gradient(135deg, #232849 0%, #1b1f3a 100%);
+        color: #fff; border-radius: var(--md-radius-lg);
+        box-shadow: var(--md-elev-2);
+    }
+    .admin-access-info { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .admin-access-icon {
+        display: grid; place-items: center; flex: 0 0 auto;
+        width: 44px; height: 44px; border-radius: 14px;
+        background: rgba(255, 255, 255, 0.14); color: #fff;
+    }
+    .admin-access-icon svg { width: 22px; height: 22px; }
+    .admin-access-info strong { display: block; font-size: 15px; font-weight: 800; }
+    .admin-access-info span { display: block; margin-top: 2px; font-size: 13px; line-height: 1.4; color: rgba(255, 255, 255, 0.8); }
+    .admin-access-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
+    .admin-access-actions .btn { min-height: 44px; }
+    .admin-access-actions .btn-outline {
+        color: #fff; border-color: rgba(255, 255, 255, 0.45); background: rgba(255, 255, 255, 0.08);
+        box-shadow: none;
+    }
+    .admin-access-actions .btn-outline:hover { background: rgba(255, 255, 255, 0.16); border-color: #fff; }
+    @media (max-width: 640px) {
+        .admin-access-card { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px; }
+        .admin-access-actions { flex-direction: column; align-items: stretch; }
+        .admin-access-actions .btn { width: 100%; justify-content: center; }
+    }
+
     /* =========================================================
        MOBILE-FIRST RESPONSIVE HARDENING (iOS + Android)
        Safe areas, dvh, 44px touch targets, 16px inputs,
@@ -6376,6 +6406,7 @@ app.get('/dashboard', requireAuth, (req, res) => {
     
     <main class="container dashboard-main">
         ${verifyBannerHTML(user)}
+        ${renderAdminAccessCard(user)}
         <div class="dashboard-intro">
             <div>
                 <div class="eyebrow">Your dashboard</div>
@@ -6542,6 +6573,7 @@ app.get('/dashboard', requireAuth, (req, res) => {
 
     <main class="container dashboard-main">
         ${verifyBannerHTML(user)}
+        ${renderAdminAccessCard(user)}
         <div class="dashboard-intro">
             <div>
                 <div class="eyebrow">Your dashboard</div>
@@ -7639,6 +7671,27 @@ function getNavMessageIcon(userId) {
     `;
 }
 
+// Admin-only quick access card shown on the regular dashboard for admins.
+function renderAdminAccessCard(user) {
+    if (!user || user.role !== 'admin') return '';
+    return `
+    <div class="admin-access-card">
+        <div class="admin-access-info">
+            <span class="admin-access-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.4 7.8 8 9 4.6-1.2 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
+            </span>
+            <div>
+                <strong>Admin controls</strong>
+                <span>Manage users, matches, payments and reports from your phone.</span>
+            </div>
+        </div>
+        <div class="admin-access-actions">
+            <a href="/admin" class="btn btn-primary btn-sm">Open Admin Panel</a>
+            <a href="/admin/users" class="btn btn-outline btn-sm">Manage Users</a>
+        </div>
+    </div>`;
+}
+
 // Mobile bottom tab bar (native-app navigation). Frontend-only helper.
 function renderBottomNav(user, active) {
     const item = (href, key, label, svg, badge) => `
@@ -7654,6 +7707,7 @@ function renderBottomNav(user, active) {
         heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 8.8c0 5.2-8.8 10.3-8.8 10.3S3.2 14 3.2 8.8A4.7 4.7 0 0 1 12 6.1a4.7 4.7 0 0 1 8.8 2.7Z"></path></svg>',
         bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"></path></svg>',
         user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.6"></circle><path d="M4.8 20c.7-3.6 3.5-5.6 7.2-5.6s6.5 2 7.2 5.6"></path></svg>',
+        admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.4 7.8 8 9 4.6-1.2 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>',
         login: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><path d="m10 17 5-5-5-5M15 12H3"></path></svg>'
     };
 
@@ -7666,7 +7720,8 @@ function renderBottomNav(user, active) {
             item('/messages', 'messages', 'Chat', icons.chat, unreadMsgs) +
             item('/favorites', 'favorites', 'Matches', icons.heart) +
             item('/notifications', 'alerts', 'Alerts', icons.bell, unreadNotes) +
-            item('/account', 'account', 'Profile', icons.user);
+            item('/account', 'account', 'Profile', icons.user) +
+            (user.role === 'admin' ? item('/admin', 'admin', 'Admin', icons.admin) : '');
     } else {
         tabs =
             item('/', 'home', 'Discover', icons.home) +
