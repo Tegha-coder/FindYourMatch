@@ -425,7 +425,7 @@ let blockedAttemptIdCounter = 1;
 const CHAT_INVITES_PER_HOUR = 5;
 const CHAT_INVITE_WINDOW_MS = 60 * 60 * 1000;
 const CHAT_INVITE_TICK_MS = Math.max(250, parseInt(process.env.CHAT_INVITE_TICK_MS, 10) || 3000);
-const CHAT_INVITE_START_MAX_MS = Math.max(500, parseInt(process.env.CHAT_INVITE_START_MAX_MS, 10) || 90 * 1000);
+const CHAT_INVITE_START_MAX_MS = Math.max(500, parseInt(process.env.CHAT_INVITE_START_MAX_MS, 10) || 45 * 1000);
 let chatInviteLog = []; // { femaleId, maleId, sentAt, text }
 const chatInviteNextDue = new Map(); // femaleId -> next eligible timestamp
 let userIdCounter = 1;
@@ -13417,37 +13417,84 @@ app.get('/health', (req, res) => {
 // active male users. Invites are spread at random intervals and dispatched one
 // at a time so females never fire all at once.
 // ==========================================
-const ROMANTIC_INVITE_TEMPLATES = [
-    'Hey {male}, your profile made me smile tonight. Would you like to start a little conversation with me?',
-    'Hi {male}, I loved reading your profile. Tell me, what does a perfect Sunday look like for you?',
-    '{male}, I have a feeling we might click. Want to trade a few messages and see where it goes?',
-    'Hello {male}! I was hoping to meet someone thoughtful like you. How has your day been?',
-    'Hey {male}, something about your profile caught my eye. Care to share your favourite way to spend an evening?',
-    'Hi {male}, I am {female} and I would love to get to know you a little better. What are you passionate about?',
-    '{male}, I am sending you a little hello because I think we could have a lovely chat. What is on your mind today?',
-    'Hey {male}, I am curious about you. If we could grab coffee right now, what would we talk about?',
-    'Hi {male}, I like the energy I get from your profile. Shall we start with something simple - what makes you laugh?',
-    'Hello {male}! Sometimes the best connections start with one small message. Want to see if we have chemistry?',
-    '{male}, I would love to hear the story behind your best memory. Want to chat for a few minutes?',
-    'Hey {male}, you seem like someone worth knowing. I am around if you feel like a warm, easy conversation.',
-    'Hi {male}, I am looking for a genuine connection and your profile stood out. How are you doing?',
-    '{male}, a little romantic hello from me to you. What is one thing you would love to experience this year?',
-    'Hey {male}, I think a great conversation is the start of everything good. Want to say hi?'
+// Combinatorial flirty invite pieces: every invite is freshly assembled,
+// ends with a provocative question and lands around 100 characters.
+const INVITE_OPENERS = [
+    'Hey {male},',
+    'Hi {male},',
+    '{male},',
+    'Quick flirty hello, {male}:',
+    'Hello {male}, just had to say:',
+    'Okay {male}, I cannot lie:',
+    'Fine, I will make the first move, {male}:'
+];
+
+const INVITE_FLIRTS = [
+    'your profile has my full attention',
+    'there is something magnetic about you',
+    'you look like my kind of trouble',
+    'your vibe is dangerously easy to like',
+    'I like the way you carry yourself',
+    'I keep coming back to your photos',
+    'you are making it very hard to scroll past',
+    'something about you is seriously tempting',
+    'I could get used to your company',
+    'you have that rare kind of charm',
+    'your smile might actually be a problem for me',
+    'you look like someone worth stealing a moment with'
+];
+
+const INVITE_QUESTIONS = [
+    'What would you do if I showed up at your door tonight?',
+    'Would you skip the small talk and plan our first date?',
+    'What is the boldest thing you would say to me right now?',
+    'Are you as curious about me as I am about you?',
+    'If I sent you one daring message, would you answer?',
+    'Tell me, what is your most irresistible move?',
+    'Would you let me pick where we go on our first date?',
+    'How long before you would ask me out?',
+    'What is one thing you would never admit on a first date?',
+    'Ready to find out if we have real chemistry?',
+    'If we were alone tonight, what would you say first?',
+    'Do you play hard to get, or do you just dive right in?',
+    'Would you kiss me on the first date if I asked?',
+    'What is the naughtiest compliment you have ever given?',
+    'How fast do you fall for someone who flirts back?',
+    'Could you handle me teasing you all evening?',
+    'What would you risk just to see where this goes?',
+    'Say one word: are you up for a little trouble with me?'
 ];
 
 function randomBetween(min, max) {
     return min + Math.random() * (max - min);
 }
 
-function pickRomanticInviteText(male, female) {
-    const template = ROMANTIC_INVITE_TEMPLATES[Math.floor(Math.random() * ROMANTIC_INVITE_TEMPLATES.length)];
-    return template
-        .replace(/\{male\}/g, String(male.name || 'there').split(' ')[0])
-        .replace(/\{female\}/g, String(female.name || '').split(' ')[0]);
+function pickRandom(list) {
+    return list[Math.floor(Math.random() * list.length)];
+}
+
+function pickRomanticInviteText(male, female, avoidTexts = new Set()) {
+    const maleFirst = String(male.name || 'there').split(' ')[0];
+    const femaleFirst = String(female.name || '').split(' ')[0];
+    const decorate = (s) => s.replace(/\{male\}/g, maleFirst).replace(/\{female\}/g, femaleFirst);
+
+    let fallback = '';
+    for (let attempt = 0; attempt < 80; attempt++) {
+        const opener = decorate(pickRandom(INVITE_OPENERS));
+        const flirt = decorate(pickRandom(INVITE_FLIRTS));
+        const question = decorate(pickRandom(INVITE_QUESTIONS));
+        const candidate = `${opener} ${flirt}. ${question}`;
+        if (!fallback || Math.abs(candidate.length - 100) < Math.abs(fallback.length - 100)) fallback = candidate;
+        if (candidate.length >= 85 && candidate.length <= 118 && !avoidTexts.has(candidate)) {
+            return candidate;
+        }
+    }
+    return fallback;
 }
 
 function sendRomanticChatInvite(female, male) {
-    const text = pickRomanticInviteText(male, female);
+    const avoidTexts = new Set(chatInviteLog.slice(-120).map(e => String(e.text || '')));
+    const text = pickRomanticInviteText(male, female, avoidTexts);
     const message = {
         from: female.id,
         to: male.id,
@@ -13502,10 +13549,14 @@ function processRomanticChatInvites() {
 
     // Send at most one invite per tick: guaranteed no simultaneous bursts.
     const female = dueFemales[Math.floor(Math.random() * dueFemales.length)];
-    const recentMaleIds = new Set(chatInviteLog
+    const recentForFemale = new Set(chatInviteLog
         .filter(e => e.femaleId === female.id && e.sentAt > now - 2 * CHAT_INVITE_WINDOW_MS)
         .map(e => e.maleId));
-    let malePool = males.filter(m => !recentMaleIds.has(m.id));
+    const recentForAll = new Set(chatInviteLog
+        .filter(e => e.sentAt > now - 15 * 60 * 1000)
+        .map(e => e.maleId));
+    let malePool = males.filter(m => !recentForFemale.has(m.id) && !recentForAll.has(m.id));
+    if (!malePool.length) malePool = males.filter(m => !recentForFemale.has(m.id));
     if (!malePool.length) malePool = males;
     const male = malePool[Math.floor(Math.random() * malePool.length)];
 
@@ -13516,6 +13567,7 @@ function processRomanticChatInvites() {
 
 // START SERVER
 if (require.main === module) {
+    processRomanticChatInvites();
     setInterval(processRomanticChatInvites, CHAT_INVITE_TICK_MS);
     server.listen(PORT, () => {
         console.log('╔════════════════════════════════════════╗');
