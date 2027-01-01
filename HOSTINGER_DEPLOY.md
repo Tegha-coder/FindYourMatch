@@ -42,8 +42,8 @@ NOWPAYMENTS_IPN_SECRET=your-nowpayments-ipn-secret
 Notes:
 
 - `APP_BASE_URL` must be your final HTTPS domain so referral links, emails, Google callbacks and the share/logo image use the right URL.
-- In production, demo profiles are disabled by default. Leave `SEED_DEMO_DATA=0` on a real site.
-- If `ADMIN_PASSWORD` is omitted on a fresh production install, the app generates one and prints `[FindYourMatch] Fresh admin login: ...` once in the startup logs. Save it, then change it after logging in.
+- Demo profiles and the default admin (`admin@site.com` / `admin123`) seed by default on a fresh install. For a real production site set `SEED_DEMO_DATA=0`, `ADMIN_EMAIL`, and a strong `ADMIN_PASSWORD` in the environment.
+- Set `ADMIN_EMAIL`/`ADMIN_PASSWORD` before the first start on a fresh server; they apply when `data/users.json` does not exist yet. Change the admin password after logging in if the default was used.
 - `DATA_DIR` is optional, but on a VPS pointing it outside the Git checkout keeps accounts safe during updates. Keep `uploads/` backed up too.
 - Configure these provider callbacks after the domain is live:
   - NOWPayments IPN URL: `https://your-domain.com/api/payments/nowpayments-webhook`

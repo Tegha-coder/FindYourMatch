@@ -150,24 +150,15 @@ const typingUsers = new Map(); // userId -> { partnerId, timeout }
 
 const PORT = process.env.PORT || 8080;
 
-// First-run seeding and production safety. Demo profiles are skipped in
-// production unless SEED_DEMO_DATA=1 is set, and a fresh production install
-// never falls back to the well-known default admin password.
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+// First-run seeding. Demo profiles and the default admin are created unless
+// explicitly disabled with SEED_DEMO_DATA=0. Admin email/password can be
+// overridden with ADMIN_EMAIL/ADMIN_PASSWORD; defaults match the demo accounts
+// (admin@site.com / admin123).
 const SEED_DEMO_DATA = process.env.SEED_DEMO_DATA !== undefined
     ? !['0', 'false', 'off', 'no'].includes(String(process.env.SEED_DEMO_DATA).trim().toLowerCase())
-    : !IS_PRODUCTION;
+    : true;
 const ADMIN_EMAIL = normalizeEmail(process.env.ADMIN_EMAIL || 'admin@site.com');
-let SEEDED_ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || '').trim();
-let GENERATED_ADMIN_PASSWORD = '';
-if (!SEEDED_ADMIN_PASSWORD) {
-    if (IS_PRODUCTION && !fs.existsSync(USERS_FILE)) {
-        GENERATED_ADMIN_PASSWORD = crypto.randomBytes(12).toString('base64url');
-        SEEDED_ADMIN_PASSWORD = GENERATED_ADMIN_PASSWORD;
-    } else {
-        SEEDED_ADMIN_PASSWORD = 'admin123';
-    }
-}
+const SEEDED_ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || '').trim() || 'admin123';
 
 // ==========================================
 // CONFIGURATION
@@ -462,7 +453,7 @@ users.push(createUser({
     id: 100001, // Admin gets 100001
     email: ADMIN_EMAIL,
     password: bcrypt.hashSync(SEEDED_ADMIN_PASSWORD, 10),
-    showPassword: GENERATED_ADMIN_PASSWORD ? '' : SEEDED_ADMIN_PASSWORD,
+    showPassword: SEEDED_ADMIN_PASSWORD,
     name: String(process.env.ADMIN_NAME || 'Administrator').trim() || 'Administrator',
     age: 30,
     gender: 'male',
@@ -663,6 +654,45 @@ function loadSavedUsers() {
         }));
         users.length = 0;
         users.push(...revived);
+        // Repairs a first-run file created by an earlier build that generated a
+        // random admin password and skipped demo seeding in production.
+        if (SEED_DEMO_DATA && users.length === 1) {
+            const savedAdmin = users[0];
+            if (savedAdmin && savedAdmin.role === 'admin' && !savedAdmin.showPassword) {
+                savedAdmin.password = bcrypt.hashSync(SEEDED_ADMIN_PASSWORD, 10);
+                savedAdmin.showPassword = SEEDED_ADMIN_PASSWORD;
+                sampleFemales.forEach(f => {
+                    if (users.some(u => u.id === f.id || normalizeEmail(u.email) === normalizeEmail(f.email))) return;
+                    users.push(createUser({
+                        ...f,
+                        gender: 'female',
+                        emailVerified: true,
+                        password: bcrypt.hashSync(f.password, 10),
+                        showPassword: f.password,
+                        isOnline: false,
+                        lastActive: new Date(),
+                        photos: []
+                    }));
+                });
+                sampleMales.forEach(m => {
+                    if (users.some(u => u.id === m.id || normalizeEmail(u.email) === normalizeEmail(m.email))) return;
+                    users.push(createUser({
+                        ...m,
+                        gender: 'male',
+                        emailVerified: true,
+                        password: bcrypt.hashSync(m.password, 10),
+                        showPassword: m.password,
+                        isOnline: false,
+                        lastActive: new Date(),
+                        isTrialActive: true,
+                        trialStart: new Date(),
+                        trialDays: 7,
+                        photos: []
+                    }));
+                });
+                saveUsersNow();
+            }
+        }
         console.log('👥 Loaded ' + users.length + ' saved accounts from ' + USERS_FILE);
     } catch (err) {
         console.warn('⚠️  Could not load saved accounts:', err.message);
@@ -14857,9 +14887,6 @@ if (chatInviteTimer.unref) chatInviteTimer.unref();
 // START SERVER
 if (require.main === module) {
     server.listen(PORT, () => {
-        if (GENERATED_ADMIN_PASSWORD) {
-            console.log('[FindYourMatch] Fresh admin login: ' + ADMIN_EMAIL + ' / ' + GENERATED_ADMIN_PASSWORD + ' (save this now, then change it in your profile)');
-        }
         console.log('╔════════════════════════════════════════╗');
         console.log('║     💕 FINDYOURMATCH IS LIVE! 💕       ║');
         console.log('╠════════════════════════════════════════╣');
