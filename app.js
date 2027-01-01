@@ -48,6 +48,23 @@ function normalizePassword(value) {
     return String(value == null ? '' : value).trim();
 }
 
+const DOB_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+// Compute exact age from date of birth; returns null for invalid calendar dates.
+function calculateAgeFromDob(year, month, day) {
+    const y = parseInt(year, 10);
+    const m = parseInt(month, 10);
+    const d = parseInt(day, 10);
+    if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return null;
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const dob = new Date(y, m - 1, d);
+    if (dob.getFullYear() !== y || dob.getMonth() !== m - 1 || dob.getDate() !== d) return null;
+    const now = new Date();
+    let age = now.getFullYear() - y;
+    if (now.getMonth() < m - 1 || (now.getMonth() === m - 1 && now.getDate() < d)) age -= 1;
+    return age;
+}
+
 // Account data is persisted to disk so admin edits, new sign-ups and password
 // resets survive server restarts/redeploys.
 const DATA_DIR = process.env.DATA_DIR || require('path').join(__dirname, 'data');
@@ -208,6 +225,7 @@ function getNowPaymentsApiKey() {
 // Google Sign-In is enabled only when a GOOGLE_CLIENT_ID env var is present.
 // (Google Identity Services / OAuth client ID from Google Cloud Console.)
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || 'findyourmatch6187@gmail.com';
 
 // ==========================================
 // PHONE NUMBER DETECTION & CENSORSHIP
@@ -283,6 +301,8 @@ const chatAlbums = []; // Chat album photos female can send in chat
 const referralLinks = []; // Admin-generated referral links / promoters
 const blockedAttempts = []; // Blocked male sign-up attempts (fraud logs)
 const chatInvites = []; // Recurring chat invite templates managed by admin
+const CHAT_INVITE_DEFAULT_INTERVAL_MINUTES = 15; // Follow up after 15 minutes without a reply
+const CHAT_INVITE_REPLY_WINDOW_MS = CHAT_INVITE_DEFAULT_INTERVAL_MINUTES * 60 * 1000;
 const userSessions = new Map(); // Track active sessions
 let userIdCounter = 1;
 let notificationIdCounter = 1;
@@ -324,6 +344,9 @@ function createUser(data) {
         showPassword: '',
         name: '',
         age: 18,
+        dob_year: null,
+        dob_month: null,
+        dob_day: null,
         gender: '',
         role: 'user',
         coins: 0,
@@ -828,19 +851,28 @@ function loadSavedChatInvites() {
         const parsed = JSON.parse(fs.readFileSync(CHAT_INVITES_FILE, 'utf8'));
         if (!Array.isArray(parsed)) return;
         chatInvites.length = 0;
-        chatInvites.push(...parsed.filter(Boolean).map(invite => Object.assign({}, invite, {
-            id: Number(invite.id) || 0,
-            femaleId: Number(invite.femaleId) || 0,
-            maleId: invite.maleId ? Number(invite.maleId) : null,
-            message: String(invite.message || ''),
-            intervalMinutes: Math.max(1, Number(invite.intervalMinutes) || 60),
-            active: invite.active !== false,
-            createdAt: invite.createdAt ? new Date(invite.createdAt) : new Date(),
-            updatedAt: invite.updatedAt ? new Date(invite.updatedAt) : new Date(),
-            lastSentAt: invite.lastSentAt ? new Date(invite.lastSentAt) : null,
-            nextRunAt: invite.nextRunAt ? new Date(invite.nextRunAt) : new Date(),
-            sentCount: Number(invite.sentCount) || 0
-        })));
+        chatInvites.push(...parsed.filter(Boolean).map(invite => {
+            const storedMessage = String(invite.message || '');
+            const legacyDefault = storedMessage === 'Hi! How is your day going?';
+            const female = users.find(u => u.id === Number(invite.femaleId));
+            const legacySeed = !invite.createdBy && (invite.autoMessage === true || legacyDefault || !storedMessage);
+            return Object.assign({}, invite, {
+                id: Number(invite.id) || 0,
+                femaleId: Number(invite.femaleId) || 0,
+                maleId: invite.maleId ? Number(invite.maleId) : null,
+                message: legacyDefault ? makeDefaultInviteMessage(female) : storedMessage,
+                autoMessage: invite.autoMessage === true || legacyDefault || !storedMessage,
+                intervalMinutes: legacySeed && Number(invite.intervalMinutes) === 60
+                    ? CHAT_INVITE_DEFAULT_INTERVAL_MINUTES
+                    : Math.max(1, Number(invite.intervalMinutes) || CHAT_INVITE_DEFAULT_INTERVAL_MINUTES),
+                active: invite.active !== false,
+                createdAt: invite.createdAt ? new Date(invite.createdAt) : new Date(),
+                updatedAt: invite.updatedAt ? new Date(invite.updatedAt) : new Date(),
+                lastSentAt: invite.lastSentAt ? new Date(invite.lastSentAt) : null,
+                nextRunAt: invite.nextRunAt ? new Date(invite.nextRunAt) : new Date(),
+                sentCount: Number(invite.sentCount) || 0
+            });
+        }));
         const maxId = chatInvites.reduce((max, invite) => Math.max(max, invite.id || 0), 0);
         if (maxId >= chatInviteIdCounter) chatInviteIdCounter = maxId + 1;
     } catch (err) {
@@ -968,6 +1000,88 @@ function scheduleSaveUsers() {
         saveUsersTimer = null;
         saveUsersNow();
     }, 150);
+}
+
+// Combinatorial flirty invite pieces: auto-generated invites are freshly
+// assembled per recipient, end with a provocative question and land around
+// 100 characters. Admin-created custom invites keep their own wording.
+const INVITE_OPENERS = [
+    'Hey {male},',
+    'Hi {male},',
+    '{male},',
+    'Quick flirty hello, {male}:',
+    'Hello {male}, just had to say:',
+    'Okay {male}, I cannot lie:',
+    'Fine, I will make the first move, {male}:'
+];
+
+const INVITE_FLIRTS = [
+    'your profile has my full attention',
+    'there is something magnetic about you',
+    'you look like my kind of trouble',
+    'your vibe is dangerously easy to like',
+    'I like the way you carry yourself',
+    'I keep coming back to your photos',
+    'you are making it very hard to scroll past',
+    'something about you is seriously tempting',
+    'I could get used to your company',
+    'you have that rare kind of charm',
+    'your smile might actually be a problem for me',
+    'you look like someone worth stealing a moment with'
+];
+
+const INVITE_QUESTIONS = [
+    'What would you do if I showed up at your door tonight?',
+    'Would you skip the small talk and plan our first date?',
+    'What is the boldest thing you would say to me right now?',
+    'Are you as curious about me as I am about you?',
+    'If I sent you one daring message, would you answer?',
+    'Tell me, what is your most irresistible move?',
+    'Would you let me pick where we go on our first date?',
+    'How long before you would ask me out?',
+    'What is one thing you would never admit on a first date?',
+    'Ready to find out if we have real chemistry?',
+    'If we were alone tonight, what would you say first?',
+    'Do you play hard to get, or do you just dive right in?',
+    'Would you kiss me on the first date if I asked?',
+    'What is the naughtiest compliment you have ever given?',
+    'How fast do you fall for someone who flirts back?',
+    'Could you handle me teasing you all evening?',
+    'What would you risk just to see where this goes?',
+    'Say one word: are you up for a little trouble with me?'
+];
+
+function randomBetween(min, max) {
+    return min + Math.random() * (max - min);
+}
+
+function pickRandom(list) {
+    return list[Math.floor(Math.random() * list.length)];
+}
+
+function pickRomanticInviteText(male, female, avoidTexts = new Set()) {
+    const maleFirst = String((male && male.name) || 'there').split(' ')[0];
+    const femaleFirst = String((female && female.name) || '').split(' ')[0];
+    const decorate = (s) => s.replace(/\{male\}/g, maleFirst).replace(/\{female\}/g, femaleFirst);
+
+    let fallback = '';
+    for (let attempt = 0; attempt < 120; attempt++) {
+        const opener = decorate(pickRandom(INVITE_OPENERS));
+        const flirt = decorate(pickRandom(INVITE_FLIRTS));
+        const question = decorate(pickRandom(INVITE_QUESTIONS));
+        const candidate = `${opener} ${flirt}. ${question}`;
+        if (!fallback || Math.abs(candidate.length - 100) < Math.abs(fallback.length - 100)) fallback = candidate;
+        if (candidate.length >= 85 && candidate.length <= 118 && !avoidTexts.has(candidate)) {
+            return candidate;
+        }
+    }
+    return fallback;
+}
+
+function makeDefaultInviteMessage(female) {
+    // {male} stays as a placeholder in the stored template and is replaced with
+    // each recipient's first name when the invite is delivered.
+    return pickRomanticInviteText({ name: '{male}' }, female || { name: '' }, new Set());
 }
 
 loadSavedUsers();
@@ -1657,27 +1771,64 @@ async function checkIpReputation(ip) {
         return { ok: false, configured: false, error: 'IP_CHECK_API_KEY missing', country: '', isVpn: null, isProxy: false, isDatacenter: false, isBlockedNetwork: false };
     }
     const template = String(process.env.IP_CHECK_API_URL || '').trim();
-    const url = template
-        ? template.replace(/\{key\}/g, encodeURIComponent(key)).replace(/\{ip\}/g, encodeURIComponent(ip))
-        : 'https://ipqualityscore.com/api/json/ip/' + encodeURIComponent(key) + '/' + encodeURIComponent(ip) + '?strictness=1&allow_public_access_points=true&fast=true';
+    const provider = String(process.env.IP_CHECK_PROVIDER || 'proxycheck').trim().toLowerCase();
+    const hostPattern = /(data\s*center|datacenter|hosting|cloud|vpn|proxy|tor exit|m247|nordvpn|expressvpn|surfshark|digitalocean|amazon|aws|google cloud|microsoft azure|linode|vultr|ovh|hetzner|oracle cloud|cloudflare)/i;
+    let url;
+    if (template) {
+        url = template.replace(/\{key\}/g, encodeURIComponent(key)).replace(/\{ip\}/g, encodeURIComponent(ip));
+    } else if (provider === 'ipinfo') {
+        url = 'https://ipinfo.io/' + encodeURIComponent(ip) + '/json?token=' + encodeURIComponent(key);
+    } else if (provider === 'ipqualityscore' || provider === 'ipqs') {
+        url = 'https://ipqualityscore.com/api/json/ip/' + encodeURIComponent(key) + '/' + encodeURIComponent(ip) + '?strictness=1&allow_public_access_points=true&fast=true';
+    } else {
+        // ProxyCheck.io (default): https://proxycheck.io/v2/{ip}?key=...&vpn=1&asn=1&risk=1
+        url = 'https://proxycheck.io/v2/' + encodeURIComponent(ip) + '?key=' + encodeURIComponent(key) + '&vpn=1&asn=1&risk=1';
+    }
     try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 8000);
-        const res = await fetch(url, { signal: controller.signal });
+        const res = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
         clearTimeout(timer);
         if (!res.ok) return { ok: false, configured: true, error: 'HTTP ' + res.status, country: '', isVpn: null, isProxy: false, isDatacenter: false, isBlockedNetwork: false };
         const data = await res.json();
-        if (!data || data.success === false) {
-            return { ok: false, configured: true, error: String((data && data.message) || 'IP check failed'), country: '', isVpn: null, isProxy: false, isDatacenter: false, isBlockedNetwork: false };
+        if (!data || data.success === false || String(data.status || '').toLowerCase() === 'error' || String(data.status || '').toLowerCase() === 'denied') {
+            return { ok: false, configured: true, error: String((data && (data.message || data.error)) || 'IP check failed'), country: '', isVpn: null, isProxy: false, isDatacenter: false, isBlockedNetwork: false };
         }
+
+        // ProxyCheck.io response keyed by the queried IP.
+        const proxyNode = !template && provider !== 'ipinfo' && provider !== 'ipqualityscore' && provider !== 'ipqs'
+            ? (data[ip] || (Object.values(data).find(v => v && typeof v === 'object' && (v.isocode || v.country || v.proxy)) || null))
+            : null;
+        if (proxyNode) {
+            let country = String(proxyNode.isocode || proxyNode.country || '').trim().toUpperCase().slice(0, 2);
+            if (country === 'NI') country = 'NG';
+            const proxyVal = String(proxyNode.proxy || '').trim().toLowerCase();
+            const typeVal = String(proxyNode.type || '').trim().toLowerCase();
+            const riskVal = String(proxyNode.risk || '').trim().toLowerCase();
+            const providerFlags = [proxyVal, typeVal].some(v => ['yes', 'vpn', 'tor', 'pub', 'web', 'mib', 'dch', 'hosting', 'proxy'].includes(v));
+            const isVpn = providerFlags || riskVal === 'high';
+            return { ok: true, configured: true, country, isVpn, isProxy: providerFlags, isDatacenter: typeVal === 'hosting' || typeVal === 'dch', isBlockedNetwork: isVpn, rawVpn: proxyVal === 'yes' || typeVal === 'vpn' };
+        }
+
+        // IPinfo response.
+        if (!template && provider === 'ipinfo') {
+            const country = String(data.country || '').trim().toUpperCase().slice(0, 2);
+            const privacy = data.privacy || {};
+            const vpn = !!(privacy.vpn || privacy.proxy || privacy.tor || privacy.relay || privacy.hosting);
+            const proxy = !!(privacy.proxy || privacy.vpn);
+            const datacenter = !!(privacy.hosting || hostPattern.test(String(data.org || '')));
+            const isVpn = !!(vpn || datacenter);
+            return { ok: true, configured: true, country, isVpn, isProxy: proxy, isDatacenter: datacenter, isBlockedNetwork: isVpn, rawVpn: !!(privacy.vpn || privacy.proxy) };
+        }
+
+        // IPQualityScore / custom JSON response.
         let country = String(data.country_code || data.country || '').trim().toUpperCase();
         if (country === 'NIGERIA' || country === 'FEDERAL REPUBLIC OF NIGERIA') country = 'NG';
         const vpn = !!(data.vpn || data.active_vpn || data.tor || data.active_tor);
         const proxy = !!(data.proxy || data.is_proxy || data.isProxy);
         const connType = String(data.connection_type || data.connectionType || '');
         const org = String(data.ISP || data.isp || '') + ' ' + String(data.organization || data.asn_organization || '');
-        const hostingPattern = /(data\s*center|datacenter|hosting|cloud|vpn|proxy|tor exit|m247|nordvpn|expressvpn|surfshark|digitalocean|amazon|aws|google cloud|microsoft azure|linode|vultr|ovh|hetzner|oracle cloud|cloudflare)/i;
-        const datacenter = !!(data.is_datacenter || data.datacenter || data.is_datacenter_ip || /data\s*center|datacenter|hosting/i.test(connType) || hostingPattern.test(org));
+        const datacenter = !!(data.is_datacenter || data.datacenter || data.is_datacenter_ip || /data\s*center|datacenter|hosting/i.test(connType) || hostPattern.test(org));
         const isVpn = !!(vpn || proxy || datacenter);
         return { ok: true, configured: true, country, isVpn, isProxy: proxy, isDatacenter: datacenter, isBlockedNetwork: isVpn, rawVpn: vpn };
     } catch (err) {
@@ -1876,14 +2027,15 @@ function seedDefaultChatInvites() {
             id: chatInviteIdCounter++,
             femaleId: female.id,
             maleId: null,
-            message: 'Hi! How is your day going?',
-            intervalMinutes: 60,
+            message: makeDefaultInviteMessage(female),
+            autoMessage: true,
+            intervalMinutes: CHAT_INVITE_DEFAULT_INTERVAL_MINUTES,
             active: true,
             createdBy: null,
             createdAt: new Date(now),
             updatedAt: new Date(now),
             lastSentAt: null,
-            nextRunAt: new Date(now + 60 * 60 * 1000),
+            nextRunAt: new Date(now + CHAT_INVITE_DEFAULT_INTERVAL_MINUTES * 60 * 1000),
             sentCount: 0
         });
     });
@@ -1899,14 +2051,15 @@ function ensureDefaultInviteForFemale(female) {
         id: chatInviteIdCounter++,
         femaleId: female.id,
         maleId: null,
-        message: 'Hi! How is your day going?',
-        intervalMinutes: 60,
+        message: makeDefaultInviteMessage(female),
+        autoMessage: true,
+        intervalMinutes: CHAT_INVITE_DEFAULT_INTERVAL_MINUTES,
         active: true,
         createdBy: null,
         createdAt: new Date(now),
         updatedAt: new Date(now),
         lastSentAt: null,
-        nextRunAt: new Date(now + 60 * 60 * 1000),
+        nextRunAt: new Date(now + CHAT_INVITE_DEFAULT_INTERVAL_MINUTES * 60 * 1000),
         sentCount: 0
     };
     chatInvites.push(invite);
@@ -1927,7 +2080,31 @@ function ensureAssignmentForInvite(femaleId, maleId, assignedBy) {
     return assignment;
 }
 
-function getInviteTargetMales(femaleId, invite) {
+// Once a male replies to a female, the conversation has started and automatic
+// chat invites from that female to that male must stop permanently.
+function hasMaleRepliedToFemale(maleId, femaleId) {
+    return messages.some(m =>
+        m && Number(m.from) === Number(maleId) && Number(m.to) === Number(femaleId) && !m.isInvite
+    );
+}
+
+// When a man replies to a female, immediately switch off targeted recurring
+// invites from that female to him. Broadcast invites keep running for other
+// men, with replied men filtered out of every delivery.
+function stopChatInvitesForRepliedMale(maleId, femaleId) {
+    let changed = false;
+    chatInvites.forEach(invite => {
+        if (Number(invite.femaleId) === Number(femaleId) && Number(invite.maleId) === Number(maleId) && invite.active !== false) {
+            invite.active = false;
+            invite.stoppedReason = 'male_replied';
+            invite.updatedAt = new Date();
+            changed = true;
+        }
+    });
+    if (changed) saveChatInvitesNow();
+}
+
+function getInviteTargetCandidates(femaleId, invite) {
     if (invite && invite.maleId) {
         const male = users.find(u => u.id === Number(invite.maleId));
         if (male && male.gender === 'male' && male.role === 'user' && !male.isBlocked && isProfileActive(male)) return [male];
@@ -1936,10 +2113,14 @@ function getInviteTargetMales(femaleId, invite) {
     const assignedIds = adminAssignments
         .filter(a => a.femaleId === femaleId && isAssignmentActive(a))
         .map(a => a.maleId);
-    const assigned = assignedIds
+    return assignedIds
         .map(id => users.find(u => u.id === id))
         .filter(m => m && m.gender === 'male' && m.role === 'user' && !m.isBlocked && isProfileActive(m));
-    return assigned;
+}
+
+function getInviteTargetMales(femaleId, invite) {
+    return getInviteTargetCandidates(femaleId, invite)
+        .filter(male => !hasMaleRepliedToFemale(male.id, femaleId));
 }
 
 function deliverChatInvite(invite, opts = {}) {
@@ -1949,13 +2130,30 @@ function deliverChatInvite(invite, opts = {}) {
         return { delivered: 0, reason: 'inactive_female' };
     }
     if (female.invitesPaused && !opts.force) return { delivered: 0, reason: 'paused' };
-    const targets = getInviteTargetMales(female.id, invite);
-    if (!targets.length) return { delivered: 0, reason: 'no_targets' };
-    const rawText = String(invite.message || '').trim();
-    if (!rawText) return { delivered: 0, reason: 'empty_message' };
-    const censor = detectContactInfo(rawText);
+    const candidates = getInviteTargetCandidates(female.id, invite);
+    const targets = candidates.filter(male => !hasMaleRepliedToFemale(male.id, female.id));
+    if (!targets.length) {
+        if (candidates.length) return { delivered: 0, reason: 'replied' };
+        return { delivered: 0, reason: 'no_targets' };
+    }
+    const storedText = String(invite.message || '').trim();
+    const autoMessage = invite.autoMessage === true || !storedText;
+    if (!storedText && invite.autoMessage !== true) return { delivered: 0, reason: 'empty_message' };
+    const avoidTexts = new Set(
+        messages
+            .filter(m => m && m.isInvite)
+            .slice(-160)
+            .map(m => String(m.originalText || m.text || ''))
+            .filter(Boolean)
+    );
     let delivered = 0;
     targets.forEach((male, idx) => {
+        const maleFirst = String(male.name || 'there').split(' ')[0];
+        const rawText = autoMessage
+            ? pickRomanticInviteText(male, female, avoidTexts)
+            : storedText.replace(/\{male\}/g, maleFirst).replace(/\{female\}/g, String(female.name || '').split(' ')[0]);
+        avoidTexts.add(rawText);
+        const censor = detectContactInfo(rawText);
         if (invite.maleId) ensureAssignmentForInvite(female.id, male.id, invite.createdBy);
         const message = {
             from: female.id,
@@ -1994,8 +2192,16 @@ function processDueChatInvites() {
         if (!female || female.role !== 'user' || female.gender !== 'female' || female.isBlocked || !isProfileActive(female) || female.invitesPaused) return;
         const due = !invite.nextRunAt || new Date(invite.nextRunAt).getTime() <= now;
         if (!due) return;
-        deliverChatInvite(invite);
-        const intervalMs = Math.max(1, Number(invite.intervalMinutes) || 60) * 60 * 1000;
+        const result = deliverChatInvite(invite);
+        if (result.reason === 'replied' && invite.maleId) {
+            // Target male replied and started a conversation: turn this invite off.
+            invite.active = false;
+            invite.stoppedReason = 'male_replied';
+            invite.updatedAt = new Date();
+            changed = true;
+            return;
+        }
+        const intervalMs = Math.max(1, Number(invite.intervalMinutes) || CHAT_INVITE_DEFAULT_INTERVAL_MINUTES) * 60 * 1000;
         invite.nextRunAt = new Date(Date.now() + intervalMs);
         changed = true;
     });
@@ -2474,10 +2680,13 @@ function getFemaleChatPartners(femaleId) {
         }
     });
 
-    // Also include males where female already replied (existing conversation)
+    // Also include males where female already replied or sent a chat invite
     messages.forEach(m => {
-        if (m.from === femaleId && assignedMales.includes(m.to)) {
-            chatPartners.add(m.to);
+        if (m.from === femaleId && (m.isInvite || assignedMales.includes(m.to))) {
+            const male = users.find(u => u.id === m.to);
+            if (male && male.gender === 'male' && male.role === 'user' && isProfileActive(male)) {
+                chatPartners.add(m.to);
+            }
         }
     });
 
@@ -3573,17 +3782,21 @@ function sendRealtimeMessage(message, receiverId) {
     return result;
 }
 
-// Check if female can see male (must be assigned AND male sent message first)
+// Check if female can see male: either she sent him an automatic chat invite
+// and can continue that chat, or he is admin-assigned and messaged her first.
 function canFemaleSeeMale(femaleId, maleId) {
+    // A profile switched off by the admin is not visible/chat-able
+    const male = users.find(u => u.id === maleId);
+    if (!male || !isProfileActive(male)) return false;
+
+    const femaleSentInvite = messages.some(m => m.from === femaleId && m.to === maleId && m.isInvite);
+    if (femaleSentInvite) return true;
+
     // Check if admin assigned this male to female AND the match is switched on
     const assignment = adminAssignments.find(a =>
         a.femaleId === femaleId && a.maleId === maleId && isAssignmentActive(a)
     );
     if (!assignment) return false;
-
-    // A profile switched off by the admin is not visible/chat-able
-    const male = users.find(u => u.id === maleId);
-    if (!male || !isProfileActive(male)) return false;
 
     // Check if male sent message to female first
     const maleSentMessage = messages.find(m => m.from === maleId && m.to === femaleId);
@@ -4757,6 +4970,13 @@ const globalStyles = `
     .auth-footer-link { text-align: center; margin-top: 24px; color: var(--md-on-surface-variant); font-size: 14px; }
     .auth-footer-link a { color: var(--md-primary); font-weight: 700; text-decoration: none; }
     .auth-footer-link a:hover { text-decoration: underline; }
+    /* Keep inline support/auth links comfortably tappable on phones. */
+    .auth-footer-link a,
+    .google-auth-note a,
+    .support-contact-strip a {
+        display: inline-flex; align-items: center; min-height: 44px;
+        padding: 0 4px; margin: 0 -4px; vertical-align: middle;
+    }
     .auth-submit { width: 100%; margin-top: 8px; padding: 16px; font-size: 16px; }
 
     .photo-drop {
@@ -4990,6 +5210,12 @@ const globalStyles = `
     .verify-banner-close svg { width: 18px; height: 18px; }
     .google-handoff { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: var(--md-radius-md); background: var(--md-surface-container, #f1eefb); border: 1px solid var(--md-outline-variant); margin-bottom: 18px; font-size: 13.5px; color: var(--md-on-surface); }
     .google-handoff svg { flex: 0 0 auto; }
+    .support-contact-strip { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; text-align: center; margin: 18px auto 0; padding: 11px 16px; max-width: 720px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.22); color: #fff; font-size: 13.5px; }
+    .support-contact-strip svg { flex: 0 0 auto; width: 17px; height: 17px; }
+    .support-contact-strip a { color: #fff; font-weight: 700; text-decoration: underline; }
+    .google-auth-wrap { margin-top: 16px; }
+    .google-auth-note { margin: 8px 0 0; text-align: center; font-size: 12px; color: var(--md-on-surface-variant); line-height: 1.5; }
+    .google-auth-note a { font-weight: 700; }
 
     @media (max-width: 600px) {
         .settings-shell { padding: 24px 14px 44px; }
@@ -6393,6 +6619,60 @@ const globalStyles = `
     }
 `;
 
+// Shared "Sign in with Google" control for the pre-signup and auth pages.
+// When GOOGLE_CLIENT_ID is configured the real Google Identity Services button is
+// rendered; otherwise the option stays visible with a clear setup/support message.
+function renderGoogleSignIn(refCode = '') {
+    const refQuery = refCode ? `?ref=${encodeURIComponent(refCode)}` : '';
+    if (!GOOGLE_CLIENT_ID) {
+        return `
+            <div class="google-auth-wrap">
+                <button type="button" class="btn btn-outline google-auth-btn js-google-pending" style="width:100%; display:flex; align-items:center; justify-content:center; gap:10px; font-weight:700;">
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.65l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.84 14.11a6.6 6.6 0 0 1 0-4.22V7.05H2.18a11 11 0 0 0 0 9.9l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15A11 11 0 0 0 2.18 7.05l3.66 2.84c.87-2.6 3.3-4.51 6.16-4.51z"/></svg>
+                    Continue with Google
+                </button>
+                <p class="google-auth-note">Google sign-in requires a configured Google Client ID. Need help? Email <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</p>
+                <script>
+                document.addEventListener('click', function (e) {
+                    if (!e.target.closest('.js-google-pending')) return;
+                    if (window.fymToast) window.fymToast('Google sign-in is not configured yet. Please sign up with email or contact ${SUPPORT_EMAIL}.', 'error');
+                });
+                </script>
+            </div>`;
+    }
+    return `
+        <div class="google-auth-wrap">
+            <div style="display:flex;align-items:center;gap:12px;margin:18px 0 14px;color:var(--md-on-surface-variant);font-size:12.5px;">
+                <span style="flex:1;height:1px;background:var(--md-outline-variant);"></span>or continue with<span style="flex:1;height:1px;background:var(--md-outline-variant);"></span>
+            </div>
+            <div style="display:flex;justify-content:center;">
+                <div id="g_id_onload" data-client_id="${GOOGLE_CLIENT_ID}" data-callback="onGoogleCredential" data-auto_prompt="false"></div>
+                <div class="g_id_signin" data-type="standard" data-theme="outline" data-text="signin_with" data-shape="pill" data-size="large" data-logo_alignment="left"></div>
+            </div>
+            <script src="https://accounts.google.com/gsi/client" async defer></script>
+            <script>
+                function onGoogleCredential(response) {
+                    fetch('/auth/google', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ credential: response.credential })
+                    })
+                    .then(function (r) { return r.json(); })
+                    .then(function (d) { if (d && d.redirect) { window.location = d.redirect; } else { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); } })
+                    .catch(function () { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); });
+                }
+            </script>
+        </div>`;
+}
+
+function renderSupportContact() {
+    return `
+        <div class="support-contact-strip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m4 7 8 6 8-6"></path></svg>
+            <span>Questions or need help? Reach our support team at <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></span>
+        </div>`;
+}
+
 function getFooter() {
     return `
     <footer class="site-footer">
@@ -6415,7 +6695,7 @@ function getFooter() {
                 </div>
                 <div class="footer-col">
                     <h4>Need help?</h4>
-                    <a href="mailto:findyourmatch6187@gmail.com"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m4 7 8 6 8-6"></path></svg> findyourmatch6187@gmail.com</a>
+                    <a href="mailto:${SUPPORT_EMAIL}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m4 7 8 6 8-6"></path></svg> ${SUPPORT_EMAIL}</a>
                     <p><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg> 24/7 support available</p>
                 </div>
             </div>
@@ -6521,6 +6801,14 @@ function renderHomeProfilesGrid(profiles, currentUser) {
 // HOME - Males see females, guests see females
 app.get('/', (req, res) => {
     const currentUser = req.session.userId ? users.find(u => u.id === req.session.userId) : null;
+    const activeHomeRef = findReferralLinkByCode(
+        normalizeReferralCode(req.query.ref) ||
+        (req.session && req.session.referralCode) ||
+        getCookieFromRequest(req, REFERRAL_COOKIE_NAME) ||
+        ''
+    );
+    const homeRef = activeHomeRef && activeHomeRef.is_active ? activeHomeRef.code : '';
+    const homeRefQuery = homeRef ? '?ref=' + encodeURIComponent(homeRef) : '';
     
     // MALES see FEMALES, FEMALES see nothing (admin assigns males)
     let showGender = 'female';
@@ -6629,9 +6917,11 @@ app.get('/', (req, res) => {
                 </div>
             ` : `
                 <div class="hero-actions">
-                    <a href="/register" class="btn btn-primary btn-lg">Start matching</a>
+                    <a href="/welcome${homeRefQuery}" class="btn btn-primary btn-lg">Start matching</a>
                     <a href="/login" class="btn btn-outline btn-lg">Sign in</a>
                 </div>
+                ${renderGoogleSignIn(homeRef)}
+                ${renderSupportContact()}
             `}
         </div>
     </section>
@@ -6720,8 +7010,53 @@ app.get('/api/front-profiles', (req, res) => {
     });
 });
 
+// PRE-SIGNUP WELCOME PAGE: support contact email + Google sign-in option
+app.get('/welcome', (req, res) => {
+    const activeRef = findReferralLinkByCode(normalizeReferralCode(req.query.ref) || '');
+    const refCode = activeRef && activeRef.is_active ? activeRef.code : '';
+    const refQuery = refCode ? '?ref=' + encodeURIComponent(refCode) : '';
+    res.send(`
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#1b1f3a">
+    <title>Welcome - FindYourMatch</title>
+    <style>${globalStyles}</style>
+</head>
+<body class="auth-page">
+    <div class="auth-card narrow" style="text-align:center;">
+        <div class="auth-brand">
+            <span class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 8.8c0 5.2-8.8 10.3-8.8 10.3S3.2 14 3.2 8.8A4.7 4.7 0 0 1 12 6.1a4.7 4.7 0 0 1 8.8 2.7Z"></path></svg>
+            </span>
+            <span class="auth-brand-name">FindYourMatch</span>
+        </div>
+        <h2 class="auth-title">A warmer way to meet someone real</h2>
+        <p class="auth-subtitle">Create your profile in about two minutes, or continue with your Google account. Genuine people, thoughtful conversations, and no endless swiping.</p>
+
+        <a href="/register${refQuery}" class="btn btn-primary auth-submit" style="display:flex; text-decoration:none;">Create your free account</a>
+        ${renderGoogleSignIn(refCode)}
+
+        <div class="google-handoff" style="justify-content:center; margin: 22px 0 0;">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m4 7 8 6 8-6"></path></svg>
+            <span>Need help or have a question? Contact support: <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></span>
+        </div>
+        <p class="auth-footer-link">Already have an account? <a href="/login">Sign in</a></p>
+    </div>
+</body>
+</html>
+    `);
+});
+
 // REGISTRATION
 app.get('/register', (req, res) => {
+    const currentYear = new Date().getFullYear();
+    const dobYearOptions = Array.from({ length: 101 }, (_, i) => currentYear - i)
+        .map(y => `<option value="${y}">${y}</option>`).join('');
+    const dobMonthOptions = DOB_MONTHS.map((m, i) => `<option value="${i + 1}">${m}</option>`).join('');
+    const dobDayOptions = Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
     const g = (req.query.google === '1' && req.session.pendingGoogle) ? req.session.pendingGoogle : null;
     const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const gName = g ? esc(g.name) : '';
@@ -6785,8 +7120,22 @@ app.get('/register', (req, res) => {
                 </div>
                 ${passwordFields}
                 <div class="form-group">
-                    <label>Age *</label>
-                    <input type="number" name="age" min="18" max="100" required>
+                    <label>Date of Birth *</label>
+                    <div class="dob-selects" style="display:grid; grid-template-columns:1fr 1.2fr 0.8fr; gap:8px;">
+                        <select name="dob_month" id="dobMonth" required aria-label="Birth month">
+                            <option value="">Month</option>
+                            ${dobMonthOptions}
+                        </select>
+                        <select name="dob_day" id="dobDay" required aria-label="Birth day">
+                            <option value="">Day</option>
+                            ${dobDayOptions}
+                        </select>
+                        <select name="dob_year" id="dobYear" required aria-label="Birth year">
+                            <option value="">Year</option>
+                            ${dobYearOptions}
+                        </select>
+                    </div>
+                    <p class="gender-note" id="dobNote">You must be at least 18 years old.</p>
                 </div>
                 <div class="form-group">
                     <label>Location (City) *</label>
@@ -6850,7 +7199,8 @@ app.get('/register', (req, res) => {
             <button type="submit" class="btn btn-primary auth-submit">Start matching</button>
         </form>
 
-        <p class="auth-footer-link">Already have an account? <a href="/login">Sign in</a></p>
+        ${renderGoogleSignIn(req.query.ref ? String(req.query.ref) : '')}
+        <p class="auth-footer-link">Already have an account? <a href="/login">Sign in</a> &middot; Need help? <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></p>
     </div>
 
     <script>
@@ -6943,6 +7293,43 @@ app.get('/register', (req, res) => {
             refCode = String(refCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 40);
             if (refInput) refInput.value = refCode;
 
+            // Date of birth: keep day options valid for the chosen month/year and show derived age.
+            var dobMonth = document.getElementById('dobMonth');
+            var dobDay = document.getElementById('dobDay');
+            var dobYear = document.getElementById('dobYear');
+            var dobNote = document.getElementById('dobNote');
+            function daysInMonth(year, month) {
+                if (!year || !month) return 31;
+                return new Date(parseInt(year, 10), parseInt(month, 10), 0).getDate();
+            }
+            function getDobAge() {
+                if (!dobYear.value || !dobMonth.value || !dobDay.value) return null;
+                var y = parseInt(dobYear.value, 10), m = parseInt(dobMonth.value, 10), d = parseInt(dobDay.value, 10);
+                var now = new Date();
+                var age = now.getFullYear() - y;
+                if (now.getMonth() < m - 1 || (now.getMonth() === m - 1 && now.getDate() < d)) age--;
+                return age;
+            }
+            function refreshDob() {
+                var maxDay = daysInMonth(dobYear.value, dobMonth.value);
+                Array.from(dobDay.options).forEach(function (opt) {
+                    if (opt.value) opt.disabled = parseInt(opt.value, 10) > maxDay;
+                });
+                if (dobDay.value && parseInt(dobDay.value, 10) > maxDay) dobDay.value = '';
+                var age = getDobAge();
+                if (age !== null) {
+                    dobNote.textContent = age >= 18 ? 'Age: ' + age + ' years' : 'You must be at least 18 years old to register.';
+                    dobNote.className = 'gender-note ' + (age >= 18 ? 'is-success' : 'is-info');
+                } else {
+                    dobNote.textContent = 'You must be at least 18 years old.';
+                    dobNote.className = 'gender-note';
+                }
+            }
+            if (dobMonth) dobMonth.addEventListener('change', refreshDob);
+            if (dobYear) dobYear.addEventListener('change', refreshDob);
+            if (dobDay) dobDay.addEventListener('change', refreshDob);
+            refreshDob();
+
             function updateGenderUI() {
                 var value = genderSelect.value;
                 note.className = 'gender-note';
@@ -6998,6 +7385,12 @@ app.get('/register', (req, res) => {
 
             form.addEventListener('submit', function (e) {
                 if (bypassSubmit) return;
+                var dobAge = getDobAge();
+                if (dobAge !== null && dobAge < 18) {
+                    e.preventDefault();
+                    if (window.fymToast) window.fymToast('You must be at least 18 years old to register.', 'error');
+                    return;
+                }
                 if (genderSelect.value === 'male') {
                     var ready = gpsStatus.value === 'available' || gpsStatus.value === 'denied' || gpsStatus.value === 'unavailable';
                     if (!ready) {
@@ -7028,14 +7421,20 @@ app.post('/register', upload.array('photos', CONFIG.MAX_PROFILE_PHOTOS), async (
         if (!req.files) return;
         req.files.forEach(file => { try { fs.unlinkSync(file.path); } catch (e) {} });
     };
-    const { name, age, location, country, bio, occupation, interests, lookingFor } = req.body;
+    const { name, location, country, bio, occupation, interests, lookingFor } = req.body;
     const gender = String(req.body.gender || '').trim().toLowerCase();
     const email = normalizeEmail(req.body.email);
     const password = normalizePassword(req.body.password);
+    const age = calculateAgeFromDob(req.body.dob_year, req.body.dob_month, req.body.dob_day);
 
     if (gender !== 'male' && gender !== 'female') {
         cleanupUploads();
         return sendToastRedirect(req, res, 'Please select your gender to continue.', 'error', '/register');
+    }
+
+    if (age === null || age < 18 || age > 100) {
+        cleanupUploads();
+        return sendToastRedirect(req, res, 'Please enter a valid date of birth (you must be 18 or older).', 'error', '/register');
     }
 
     if (users.find(u => normalizeEmail(u.email) === email)) {
@@ -7087,7 +7486,10 @@ app.post('/register', upload.array('photos', CONFIG.MAX_PROFILE_PHOTOS), async (
         password: hashedPassword,
         showPassword: isGoogleSignup ? '' : password,
         name,
-        age: parseInt(age),
+        age: parseInt(age, 10),
+        dob_year: parseInt(req.body.dob_year, 10),
+        dob_month: parseInt(req.body.dob_month, 10),
+        dob_day: parseInt(req.body.dob_day, 10),
         gender,
         location,
         country,
@@ -7232,29 +7634,8 @@ app.get('/login', (req, res) => {
             </div>
             <button type="submit" class="btn btn-primary auth-submit">Sign in</button>
         </form>
-        ${GOOGLE_CLIENT_ID ? `
-            <div style="display:flex;align-items:center;gap:12px;margin:22px 0 16px;color:var(--md-on-surface-variant);font-size:12.5px;">
-                <span style="flex:1;height:1px;background:var(--md-outline-variant);"></span>or continue with<span style="flex:1;height:1px;background:var(--md-outline-variant);"></span>
-            </div>
-            <div style="display:flex;justify-content:center;">
-                <div id="g_id_onload" data-client_id="${GOOGLE_CLIENT_ID}" data-callback="onGoogleCredential" data-auto_prompt="false"></div>
-                <div class="g_id_signin" data-type="standard" data-theme="outline" data-text="signin_with" data-shape="pill" data-size="large" data-logo_alignment="left"></div>
-            </div>
-            <script src="https://accounts.google.com/gsi/client" async defer></script>
-            <script>
-                function onGoogleCredential(response) {
-                    fetch('/auth/google', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ credential: response.credential })
-                    })
-                    .then(function (r) { return r.json(); })
-                    .then(function (d) { if (d && d.redirect) { window.location = d.redirect; } else { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); } })
-                    .catch(function () { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); });
-                }
-            </script>
-        ` : ''}
-        <p class="auth-footer-link">New to FindYourMatch? <a href="/register">Create your free account</a></p>
+        ${renderGoogleSignIn(req.query.ref ? String(req.query.ref) : '')}
+        <p class="auth-footer-link">New to FindYourMatch? <a href="/register">Create your free account</a> &middot; Need help? <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></p>
     </div>
     <script>
     (function () {
@@ -7564,10 +7945,13 @@ app.get('/dashboard', requireAuth, (req, res) => {
             if (maleSentFirst) chatPartners.add(male.id);
         });
 
-        // Also include males female has replied to
+        // Also include males female has replied to or sent a chat invite to
         messages.forEach(m => {
-            if (m.from === user.id && assigned.some(x => x.male.id === m.to)) {
-                chatPartners.add(m.to);
+            if (m.from === user.id && (m.isInvite || assigned.some(x => x.male.id === m.to))) {
+                const male = users.find(u => u.id === m.to);
+                if (male && male.gender === 'male' && male.role === 'user' && isProfileActive(male)) {
+                    chatPartners.add(m.to);
+                }
             }
         });
 
@@ -10136,6 +10520,7 @@ app.post('/chat/:userId/send', requireAuth, (req, res) => {
     };
     
     messages.push(message);
+    if (currentUser.gender === 'male') stopChatInvitesForRepliedMale(currentUser.id, toUserId);
     
     // Create notification for receiver
     createNotification(toUserId, 'message', `New message from ${currentUser.name}`, { fromUserId: currentUser.id });
@@ -10245,6 +10630,7 @@ app.post('/chat/:userId/send-photo', requireAuth, (req, res, next) => {
     };
     
     messages.push(message);
+    if (currentUser.gender === 'male') stopChatInvitesForRepliedMale(currentUser.id, toUserId);
     
     createNotification(toUserId, 'message', `${currentUser.name} sent you a photo`, { fromUserId: currentUser.id });
     sendRealtimeMessage(message, toUserId);
@@ -11311,9 +11697,11 @@ app.get('/admin', requireAdmin, (req, res) => {
 // ADMIN: REFERRAL LINKS
 // ==========================================
 function getReferralBaseUrl(req) {
+    const configured = String(process.env.APP_BASE_URL || '').trim();
+    if (configured) return configured.replace(/\/+$/, '');
     const proto = String((req.headers && req.headers['x-forwarded-proto']) || req.protocol || 'http').split(',')[0].trim();
     const host = (req.headers && req.headers.host) || req.get('host') || 'localhost';
-    return proto + '://' + host;
+    return (proto + '://' + host).replace(/\/+$/, '');
 }
 
 function generateReferralCode(promoterName) {
@@ -11455,7 +11843,7 @@ app.get('/admin/referrals', requireAdmin, (req, res) => {
     `);
 });
 
-app.post('/admin/referrals/create', requireAdmin, (req, res) => {
+app.post(['/admin/referrals/create', '/admin/referrals/generate'], requireAdmin, (req, res) => {
     const promoterName = String(req.body.promoter_name || '').trim().slice(0, 60);
     const customRaw = normalizeReferralCode(req.body.custom_code || req.body.code || '');
     if (!promoterName) {
@@ -11614,7 +12002,7 @@ app.get('/admin/invites', requireAdmin, (req, res) => {
                         </div>
                         <div class="form-group" style="margin:0;">
                             <label>Every (minutes)</label>
-                            <input type="number" name="intervalMinutes" min="1" max="10080" value="${Math.max(1, Number(inv.intervalMinutes) || 60)}">
+                            <input type="number" name="intervalMinutes" min="1" max="10080" value="${Math.max(1, Number(inv.intervalMinutes) || CHAT_INVITE_DEFAULT_INTERVAL_MINUTES)}">
                         </div>
                         <div class="form-group" style="margin:0;">
                             <label>Status</label>
@@ -11628,6 +12016,7 @@ app.get('/admin/invites', requireAdmin, (req, res) => {
                         Sent ${Number(inv.sentCount) || 0} &middot;
                         Last sent: ${inv.lastSentAt ? new Date(inv.lastSentAt).toLocaleString() : 'Never'} &middot;
                         Next run: ${inv.active && inv.nextRunAt ? new Date(inv.nextRunAt).toLocaleString() : 'Paused'}
+                        ${targetMale && hasMaleRepliedToFemale(targetMale.id, female.id) ? ' &middot; <strong>He replied &mdash; invites turned off for him</strong>' : ''}
                     </div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
                         <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
@@ -11643,7 +12032,7 @@ app.get('/admin/invites', requireAdmin, (req, res) => {
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
                 <div>
                     <h3 class="detail-title" style="margin:0;">${escapeHtmlBasic(female.name)}, ${female.age}</h3>
-                    <p class="admin-subtitle" style="margin:4px 0 0;">ID ${female.displayId || female.id} &middot; ${active ? 'Invite sending active' : 'Invite sending paused'}</p>
+                    <p class="admin-subtitle" style="margin:4px 0 0;">ID ${female.displayId || female.id} &middot; ${active ? 'Invite sending active' : 'Invite sending paused'} &middot; ${invites.length} invite${invites.length === 1 ? '' : 's'} configured</p>
                 </div>
                 <form method="POST" action="/admin/invites/toggle-pause" class="js-switch-form${active ? '' : ' is-off'}" data-on-toast="${escapeHtmlAttribute(female.name)} invite sending resumed" data-off-toast="${escapeHtmlAttribute(female.name)} invite sending paused">
                     <input type="hidden" name="femaleId" value="${female.id}">
@@ -11662,7 +12051,7 @@ app.get('/admin/invites', requireAdmin, (req, res) => {
                     <input type="hidden" name="femaleId" value="${female.id}">
                     <div class="form-group" style="margin:0;">
                         <label>Invite message *</label>
-                        <textarea name="message" rows="2" placeholder="Write a friendly opening message..." required maxlength="1000"></textarea>
+                        <textarea name="message" rows="2" placeholder="Write a flirty opening message (use {male} for his name)..." required maxlength="1000"></textarea>
                     </div>
                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;">
                         <div class="form-group" style="margin:0;">
@@ -11671,7 +12060,7 @@ app.get('/admin/invites', requireAdmin, (req, res) => {
                         </div>
                         <div class="form-group" style="margin:0;">
                             <label>Every (minutes)</label>
-                            <input type="number" name="intervalMinutes" min="1" max="10080" value="60">
+                            <input type="number" name="intervalMinutes" min="1" max="10080" value="${CHAT_INVITE_DEFAULT_INTERVAL_MINUTES}">
                         </div>
                         <div class="form-group" style="margin:0;">
                             <label>Status</label>
@@ -11706,7 +12095,7 @@ app.get('/admin/invites', requireAdmin, (req, res) => {
                 <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H7l-4 3v-6.2A7.5 7.5 0 1 1 20 11.5Z"/></svg>
                 Recurring Chat Invites
             </h2>
-            <p class="admin-subtitle">Add, edit, pause or remove recurring messages sent from each female profile to online male users. Offline males still receive them in their inbox.</p>
+            <p class="admin-subtitle">Add as many recurring invite messages as you want for each female profile. Invites follow up every 15 minutes when a man does not reply; once he replies and starts a conversation, automatic invites from that female to him turn off. Offline males still receive them in their inbox.</p>
         </div>
         ${femaleSections || '<div class="admin-card"><div class="empty-state"><h2>No female profiles yet</h2><p>Invites can be managed once female accounts exist.</p></div></div>'}
     </div>
@@ -11741,7 +12130,7 @@ app.post('/admin/invites/add', requireAdmin, (req, res) => {
     if (!female) return sendToastRedirect(req, res, 'Female profile not found.', 'error', '/admin/invites');
     const message = String(req.body.message || '').trim().slice(0, 1000);
     if (!message) return sendToastRedirect(req, res, 'Please write an invite message.', 'error', back);
-    const intervalMinutes = Math.min(10080, Math.max(1, parseInt(req.body.intervalMinutes, 10) || 60));
+    const intervalMinutes = Math.min(10080, Math.max(1, parseInt(req.body.intervalMinutes, 10) || CHAT_INVITE_DEFAULT_INTERVAL_MINUTES));
     const maleId = req.body.maleId ? parseInt(req.body.maleId, 10) : null;
     if (maleId) {
         const male = users.find(u => u.id === maleId && u.role === 'user' && u.gender === 'male' && !u.isBlocked);
@@ -11754,6 +12143,7 @@ app.post('/admin/invites/add', requireAdmin, (req, res) => {
         femaleId,
         maleId: maleId || null,
         message,
+        autoMessage: false,
         intervalMinutes,
         active,
         createdBy: req.session.userId,
@@ -11781,8 +12171,10 @@ app.post('/admin/invites/:id/edit', requireAdmin, (req, res) => {
         const male = users.find(u => u.id === maleId && u.role === 'user' && u.gender === 'male' && !u.isBlocked);
         if (!male) return sendToastRedirect(req, res, 'Selected male user was not found.', 'error', '/admin/invites?femaleId=' + invite.femaleId);
     }
+    const messageChanged = message !== String(invite.message || '');
     invite.message = message;
-    invite.intervalMinutes = Math.min(10080, Math.max(1, parseInt(req.body.intervalMinutes, 10) || 60));
+    invite.autoMessage = invite.autoMessage === true && !messageChanged;
+    invite.intervalMinutes = Math.min(10080, Math.max(1, parseInt(req.body.intervalMinutes, 10) || CHAT_INVITE_DEFAULT_INTERVAL_MINUTES));
     invite.maleId = maleId || null;
     invite.active = active;
     invite.updatedAt = new Date();
@@ -11813,6 +12205,7 @@ app.post('/admin/invites/:id/send-now', requireAdmin, (req, res) => {
     const reasons = {
         paused: 'Invite sending is paused for this profile.',
         no_targets: 'No eligible male targets found. Assign a male first or choose a specific target.',
+        replied: 'This man has already replied and started a conversation, so automatic invites are turned off for him.',
         empty_message: 'Invite message is empty.',
         inactive_female: 'This female profile is inactive.'
     };
@@ -12496,7 +12889,7 @@ app.get('/admin/users', requireAdmin, (req, res) => {
     if (gender) filteredUsers = filteredUsers.filter(u => u.gender === gender);
     if (verified === 'true') filteredUsers = filteredUsers.filter(u => u.isVerified);
     if (verified === 'false') filteredUsers = filteredUsers.filter(u => !u.isVerified);
-    if (promoter === '__direct__') {
+    if (promoter === '__direct__' || promoter === 'direct') {
         filteredUsers = filteredUsers.filter(u => !u.referred_by_name);
     } else if (promoter) {
         filteredUsers = filteredUsers.filter(u => String(u.referred_by_name || '') === String(promoter));
@@ -12624,7 +13017,7 @@ app.get('/admin/users', requireAdmin, (req, res) => {
                     <label>Promoter</label>
                     <select name="promoter">
                         <option value="">All</option>
-                        <option value="__direct__" ${promoter === '__direct__' ? 'selected' : ''}>Direct / Organic</option>
+                        <option value="__direct__" ${(promoter === '__direct__' || promoter === 'direct') ? 'selected' : ''}>Direct / Organic</option>
                         ${promoterNames.map(name => `<option value="${escapeHtmlAttribute(name)}"${promoter === name ? ' selected' : ''}>${escapeHtmlBasic(name)}</option>`).join('')}
                     </select>
                 </div>
