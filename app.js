@@ -150,6 +150,25 @@ const typingUsers = new Map(); // userId -> { partnerId, timeout }
 
 const PORT = process.env.PORT || 8080;
 
+// First-run seeding and production safety. Demo profiles are skipped in
+// production unless SEED_DEMO_DATA=1 is set, and a fresh production install
+// never falls back to the well-known default admin password.
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const SEED_DEMO_DATA = process.env.SEED_DEMO_DATA !== undefined
+    ? !['0', 'false', 'off', 'no'].includes(String(process.env.SEED_DEMO_DATA).trim().toLowerCase())
+    : !IS_PRODUCTION;
+const ADMIN_EMAIL = normalizeEmail(process.env.ADMIN_EMAIL || 'admin@site.com');
+let SEEDED_ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || '').trim();
+let GENERATED_ADMIN_PASSWORD = '';
+if (!SEEDED_ADMIN_PASSWORD) {
+    if (IS_PRODUCTION && !fs.existsSync(USERS_FILE)) {
+        GENERATED_ADMIN_PASSWORD = crypto.randomBytes(12).toString('base64url');
+        SEEDED_ADMIN_PASSWORD = GENERATED_ADMIN_PASSWORD;
+    } else {
+        SEEDED_ADMIN_PASSWORD = 'admin123';
+    }
+}
+
 // ==========================================
 // CONFIGURATION
 // ==========================================
@@ -441,10 +460,10 @@ function safeLocalRedirect(value, fallback = '/') {
 // Create Admin with 6-digit ID
 users.push(createUser({
     id: 100001, // Admin gets 100001
-    email: 'admin@site.com',
-    password: bcrypt.hashSync('admin123', 10),
-    showPassword: 'admin123',
-    name: 'Administrator',
+    email: ADMIN_EMAIL,
+    password: bcrypt.hashSync(SEEDED_ADMIN_PASSWORD, 10),
+    showPassword: GENERATED_ADMIN_PASSWORD ? '' : SEEDED_ADMIN_PASSWORD,
+    name: String(process.env.ADMIN_NAME || 'Administrator').trim() || 'Administrator',
     age: 30,
     gender: 'male',
     role: 'admin',
@@ -527,18 +546,20 @@ const sampleFemales = [
     }
 ];
 
-sampleFemales.forEach(f => {
-    users.push(createUser({
-        ...f,
-        gender: 'female',
-        emailVerified: true, // seeded demo accounts can log in immediately
-        password: bcrypt.hashSync(f.password, 10),
-        showPassword: f.password,
-        isOnline: Math.random() > 0.5,
-        lastActive: new Date(Date.now() - Math.random() * 86400000),
-        photos: []
-    }));
-});
+if (SEED_DEMO_DATA) {
+    sampleFemales.forEach(f => {
+        users.push(createUser({
+            ...f,
+            gender: 'female',
+            emailVerified: true, // seeded demo accounts can log in immediately
+            password: bcrypt.hashSync(f.password, 10),
+            showPassword: f.password,
+            isOnline: Math.random() > 0.5,
+            lastActive: new Date(Date.now() - Math.random() * 86400000),
+            photos: []
+        }));
+    });
+}
 
 // Sample Males (IDs starting with 2) — realistic demo profiles with placeholder portraits
 const sampleMales = [
@@ -610,21 +631,23 @@ const sampleMales = [
     }
 ];
 
-sampleMales.forEach(m => {
-    users.push(createUser({
-        ...m,
-        gender: 'male',
-        emailVerified: true, // seeded demo accounts can log in immediately
-        password: bcrypt.hashSync(m.password, 10),
-        showPassword: m.password,
-        isOnline: Math.random() > 0.5,
-        lastActive: new Date(Date.now() - Math.random() * 86400000),
-        isTrialActive: true,
-        trialStart: new Date(Date.now() - Math.random() * 5 * 24 * 60 * 60 * 1000),
-        trialDays: 7,
-        photos: []
-    }));
-});
+if (SEED_DEMO_DATA) {
+    sampleMales.forEach(m => {
+        users.push(createUser({
+            ...m,
+            gender: 'male',
+            emailVerified: true, // seeded demo accounts can log in immediately
+            password: bcrypt.hashSync(m.password, 10),
+            showPassword: m.password,
+            isOnline: Math.random() > 0.5,
+            lastActive: new Date(Date.now() - Math.random() * 86400000),
+            isTrialActive: true,
+            trialStart: new Date(Date.now() - Math.random() * 5 * 24 * 60 * 60 * 1000),
+            trialDays: 7,
+            photos: []
+        }));
+    });
+}
 
 // Load previously saved accounts (if any) so sign-ups, admin edits and password
 // resets are not lost when the server restarts.
@@ -2314,8 +2337,23 @@ app.use((req, res, next) => {
             if (!html.includes('meta name="viewport"')) {
                 html = html.replace('<head>', '<head>\n    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">\n    <meta name="theme-color" content="#e8465f">\n    <meta name="apple-mobile-web-app-capable" content="yes">\n    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">\n    <meta name="mobile-web-app-capable" content="yes">');
             }
+            const headAdds = [];
             if (!html.includes('link rel="manifest"')) {
-                html = html.replace('</head>', '    <link rel="manifest" href="/manifest.json">\n    <link rel="icon" type="image/png" href="/logo.png">\n    <link rel="apple-touch-icon" href="/icon-192.png">\n</head>');
+                headAdds.push('<link rel="manifest" href="/manifest.json">');
+            }
+            if (!/rel=["'](?:shortcut )?icon["']/i.test(html)) {
+                headAdds.push('<link rel="icon" href="/favicon.ico" sizes="any">');
+                headAdds.push('<link rel="icon" type="image/png" sizes="256x256" href="/logo.png">');
+            }
+            if (!html.includes('rel="apple-touch-icon"')) {
+                headAdds.push('<link rel="apple-touch-icon" href="/icon-192.png">');
+            }
+            if (!html.includes('property="og:image"')) {
+                const ogImage = escapeHtmlAttribute(getReferralBaseUrl(req) + '/logo.png');
+                headAdds.push('<meta property="og:image" content="' + ogImage + '">');
+            }
+            if (headAdds.length) {
+                html = html.replace('</head>', '    ' + headAdds.join('\n    ') + '\n</head>');
             }
             if (!html.includes('fymSoundInit')) {
                 const soundUserId = req.session && req.session.userId ? req.session.userId : null;
@@ -6801,6 +6839,7 @@ function renderHomeProfilesGrid(profiles, currentUser) {
 // HOME - Males see females, guests see females
 app.get('/', (req, res) => {
     const currentUser = req.session.userId ? users.find(u => u.id === req.session.userId) : null;
+    const publicBaseUrl = getReferralBaseUrl(req);
     const activeHomeRef = findReferralLinkByCode(
         normalizeReferralCode(req.query.ref) ||
         (req.session && req.session.referralCode) ||
@@ -6863,11 +6902,14 @@ app.get('/', (req, res) => {
     <meta name="description" content="FindYourMatch — a warmer way to meet someone real. Thoughtful profiles, genuine people, and conversations that actually go somewhere.">
     <meta property="og:title" content="FindYourMatch | Find someone who gets you">
     <meta property="og:description" content="No endless swiping. Just real people and real chemistry.">
-    <meta property="og:image" content="https://FindYourMatch.onrender.com/logo.png">
+    <meta property="og:image" content="${publicBaseUrl}/logo.png">
+    <meta property="og:url" content="${publicBaseUrl}/">
+    <meta property="og:site_name" content="FindYourMatch">
     <meta property="og:type" content="website">
     <meta name="twitter:card" content="summary_large_image">
-    <link rel="icon" type="image/png" href="/logo.png">
-    <link rel="apple-touch-icon" href="/logo.png">
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="256x256" href="/logo.png">
+    <link rel="apple-touch-icon" href="/icon-192.png">
     <style>${globalStyles}</style>
 </head>
 <body class="has-bottom-nav">
@@ -12050,8 +12092,9 @@ app.get('/admin/invites', requireAdmin, (req, res) => {
                 <form method="POST" action="/admin/invites/add" style="display:flex;flex-direction:column;gap:12px;">
                     <input type="hidden" name="femaleId" value="${female.id}">
                     <div class="form-group" style="margin:0;">
-                        <label>Invite message *</label>
-                        <textarea name="message" rows="2" placeholder="Write a flirty opening message (use {male} for his name)..." required maxlength="1000"></textarea>
+                        <label>Invite messages * <span style="font-weight:600;color:var(--md-on-surface-variant);">(one per line — add as many as you want at once)</span></label>
+                        <textarea name="messages" rows="5" placeholder="Write one flirty invite per line (use {male} for his name)...&#10;{male}, you look like trouble in the best way. What's your idea of a perfect first date?&#10;I have a feeling we'd laugh a lot. What makes you smile?" required maxlength="10000"></textarea>
+                        <p class="table-user-sub" style="margin:6px 0 0;">Each line becomes its own invite. Active invites are sent right away to the selected men and repeat automatically on schedule.</p>
                     </div>
                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;">
                         <div class="form-group" style="margin:0;">
@@ -12070,7 +12113,7 @@ app.get('/admin/invites', requireAdmin, (req, res) => {
                         </div>
                     </div>
                     <div>
-                        <button type="submit" class="btn btn-success btn-sm">Add Invite</button>
+                        <button type="submit" class="btn btn-success btn-sm">Add Invite(s)</button>
                     </div>
                 </form>
             </div>
@@ -12128,8 +12171,18 @@ app.post('/admin/invites/add', requireAdmin, (req, res) => {
     const female = users.find(u => u.id === femaleId && u.role === 'user' && u.gender === 'female');
     const back = '/admin/invites?femaleId=' + (Number.isFinite(femaleId) ? femaleId : '');
     if (!female) return sendToastRedirect(req, res, 'Female profile not found.', 'error', '/admin/invites');
-    const message = String(req.body.message || '').trim().slice(0, 1000);
-    if (!message) return sendToastRedirect(req, res, 'Please write an invite message.', 'error', back);
+    const rawMessages = String(req.body.messages !== undefined ? req.body.messages : (req.body.message || ''));
+    const seen = new Set();
+    const messageLines = rawMessages
+        .split(/\r?\n/)
+        .map(line => line.trim().slice(0, 1000))
+        .filter(line => {
+            if (!line || seen.has(line)) return false;
+            seen.add(line);
+            return true;
+        });
+    if (!messageLines.length) return sendToastRedirect(req, res, 'Please write at least one invite message.', 'error', back);
+    if (messageLines.length > 50) return sendToastRedirect(req, res, 'Please add up to 50 invites at a time.', 'error', back);
     const intervalMinutes = Math.min(10080, Math.max(1, parseInt(req.body.intervalMinutes, 10) || CHAT_INVITE_DEFAULT_INTERVAL_MINUTES));
     const maleId = req.body.maleId ? parseInt(req.body.maleId, 10) : null;
     if (maleId) {
@@ -12138,25 +12191,29 @@ app.post('/admin/invites/add', requireAdmin, (req, res) => {
     }
     const active = req.body.active === '1' || req.body.active === 'on' || req.body.active === 'true';
     const now = Date.now();
-    const invite = {
-        id: chatInviteIdCounter++,
-        femaleId,
-        maleId: maleId || null,
-        message,
-        autoMessage: false,
-        intervalMinutes,
-        active,
-        createdBy: req.session.userId,
-        createdAt: new Date(now),
-        updatedAt: new Date(now),
-        lastSentAt: null,
-        nextRunAt: new Date(now),
-        sentCount: 0
-    };
-    chatInvites.push(invite);
+    const added = messageLines.map(message => {
+        const invite = {
+            id: chatInviteIdCounter++,
+            femaleId,
+            maleId: maleId || null,
+            message,
+            autoMessage: false,
+            intervalMinutes,
+            active,
+            createdBy: req.session.userId,
+            createdAt: new Date(now),
+            updatedAt: new Date(now),
+            lastSentAt: null,
+            nextRunAt: new Date(now),
+            sentCount: 0
+        };
+        chatInvites.push(invite);
+        return invite;
+    });
     saveChatInvitesNow();
     if (active && !female.invitesPaused) processDueChatInvites();
-    return sendToastRedirect(req, res, 'Invite added for ' + female.name + '.', 'success', back + '#invite-' + invite.id);
+    const noun = added.length === 1 ? 'invite' : 'invites';
+    return sendToastRedirect(req, res, added.length + ' ' + noun + ' added for ' + female.name + '.', 'success', back + '#invite-' + added[0].id);
 });
 
 app.post('/admin/invites/:id/edit', requireAdmin, (req, res) => {
@@ -14800,6 +14857,9 @@ if (chatInviteTimer.unref) chatInviteTimer.unref();
 // START SERVER
 if (require.main === module) {
     server.listen(PORT, () => {
+        if (GENERATED_ADMIN_PASSWORD) {
+            console.log('[FindYourMatch] Fresh admin login: ' + ADMIN_EMAIL + ' / ' + GENERATED_ADMIN_PASSWORD + ' (save this now, then change it in your profile)');
+        }
         console.log('╔════════════════════════════════════════╗');
         console.log('║     💕 FINDYOURMATCH IS LIVE! 💕       ║');
         console.log('╠════════════════════════════════════════╣');
