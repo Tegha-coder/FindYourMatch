@@ -6809,7 +6809,14 @@ const globalStyles = `
         gap: 14px;
         align-items: stretch;
     }
+    .all-profiles-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 16px;
+        align-items: stretch;
+    }
     #frontProfiles .profile-card,
+    .all-profiles-grid .profile-card,
     .dashboard-profile-card {
         position: relative;
         border-radius: 16px;
@@ -6821,11 +6828,13 @@ const globalStyles = `
         transition: transform .2s ease, box-shadow .2s ease;
     }
     #frontProfiles .profile-card:hover,
+    .all-profiles-grid .profile-card:hover,
     .dashboard-profile-card:hover {
         transform: translateY(-3px);
         box-shadow: 0 10px 24px rgba(120, 40, 60, .16);
     }
     #frontProfiles .profile-card-image,
+    .all-profiles-grid .profile-card-image,
     .dashboard-profile-card .profile-media {
         position: relative;
         width: 100%;
@@ -6835,6 +6844,7 @@ const globalStyles = `
         background: #fff;
     }
     #frontProfiles .profile-card-image img,
+    .all-profiles-grid .profile-card-image img,
     .dashboard-profile-card .profile-media img {
         width: 100%;
         height: 100%;
@@ -6843,6 +6853,7 @@ const globalStyles = `
         object-position: 50% 20%;
     }
     #frontProfiles .profile-card-image::after,
+    .all-profiles-grid .profile-card-image::after,
     .dashboard-profile-card .profile-media::after {
         content: "";
         position: absolute;
@@ -6861,7 +6872,8 @@ const globalStyles = `
         outline: 2px solid var(--md-primary);
         outline-offset: -3px;
     }
-    #frontProfiles .profile-card .card-flag {
+    #frontProfiles .profile-card .card-flag,
+    .all-profiles-grid .profile-card .card-flag {
         top: 10px;
         left: 10px;
         z-index: 3;
@@ -6869,17 +6881,22 @@ const globalStyles = `
         font-size: 10px;
         line-height: 1.2;
     }
-    #frontProfiles .profile-card .card-flag svg { width: 11px; height: 11px; }
-    #frontProfiles .profile-card .card-flag-verify {
+    #frontProfiles .profile-card .card-flag svg,
+    .all-profiles-grid .profile-card .card-flag svg { width: 11px; height: 11px; }
+    #frontProfiles .profile-card .card-flag-verify,
+    .all-profiles-grid .profile-card .card-flag-verify {
         top: 10px;
         right: auto;
         left: 10px;
     }
     #frontProfiles .profile-card .card-flag-cost + .card-flag-verify,
-    #frontProfiles .profile-card .card-flag-free + .card-flag-verify {
+    #frontProfiles .profile-card .card-flag-free + .card-flag-verify,
+    .all-profiles-grid .profile-card .card-flag-cost + .card-flag-verify,
+    .all-profiles-grid .profile-card .card-flag-free + .card-flag-verify {
         top: 36px;
     }
     #frontProfiles .profile-card .card-fav,
+    .all-profiles-grid .profile-card .card-fav,
     .dashboard-profile-card .card-fav {
         top: 10px;
         right: 10px;
@@ -6888,13 +6905,16 @@ const globalStyles = `
         z-index: 5;
     }
     #frontProfiles .profile-card .card-fav-btn,
+    .all-profiles-grid .profile-card .card-fav-btn,
     .dashboard-profile-card .card-fav-btn {
         width: 30px;
         height: 30px;
     }
     #frontProfiles .profile-card .card-fav-btn svg,
+    .all-profiles-grid .profile-card .card-fav-btn svg,
     .dashboard-profile-card .card-fav-btn svg { width: 15px; height: 15px; }
     #frontProfiles .profile-card .profile-status,
+    .all-profiles-grid .profile-card .profile-status,
     .dashboard-profile-card .profile-status { display: none; }
     .compact-profile-meta,
     .dashboard-profile-content {
@@ -6931,22 +6951,29 @@ const globalStyles = `
     }
     .compact-profile-meta .profile-location svg,
     .dashboard-profile-content .profile-location svg { width: 12px; height: 12px; }
+    .all-profiles-grid .compact-profile-meta h3 { font-size: 15px; }
+    .all-profiles-grid .compact-profile-meta .profile-location { font-size: 12px; }
     @media (max-width: 1180px) {
         #frontProfiles,
         .dashboard-profile-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     }
     @media (max-width: 900px) {
         #frontProfiles,
-        .dashboard-profile-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+        .dashboard-profile-grid,
+        .all-profiles-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
     }
     @media (max-width: 640px) {
         #frontProfiles,
-        .dashboard-profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .dashboard-profile-grid,
+        .all-profiles-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
         .compact-profile-meta h3,
         .dashboard-profile-content h3 { font-size: 12.5px; }
+        .all-profiles-grid .compact-profile-meta h3 { font-size: 13px; }
         .compact-profile-meta .profile-location,
         .dashboard-profile-content .profile-location { font-size: 10.5px; }
+        .all-profiles-grid .compact-profile-meta .profile-location { font-size: 11px; }
         #frontProfiles .profile-card .card-fav-btn,
+        .all-profiles-grid .profile-card .card-fav-btn,
         .dashboard-profile-card .card-fav-btn { width: 28px; height: 28px; }
     }
 
@@ -7180,7 +7207,7 @@ function getFrontFemaleProfiles(query) {
     return list;
 }
 
-function renderHomeProfileCard(u, currentUser) {
+function renderHomeProfileCard(u, currentUser, redirectPath = '/') {
     let viewCost = '';
     if (currentUser && currentUser.gender === 'male') {
         const viewStatus = getMaleProfileViewStatus(currentUser.id, u.id);
@@ -7205,7 +7232,7 @@ function renderHomeProfileCard(u, currentUser) {
                 <a href="/profile/${u.id}" class="compact-card-link" aria-label="View ${u.name} profile"></a>
                 ${currentUser ? `
                     <form method="POST" action="/favorite/${u.id}" class="card-fav" data-fav-form data-fav-id="${u.id}">
-                        <input type="hidden" name="redirect" value="/">
+                        <input type="hidden" name="redirect" value="${redirectPath}">
                         <button type="submit" class="card-fav-btn${isFavorited ? ' is-fav' : ''}" data-fav-btn aria-label="${isFavorited ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${isFavorited ? 'true' : 'false'}">
                             <svg viewBox="0 0 24 24" fill="${isFavorited ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 8.8c0 5.2-8.8 10.3-8.8 10.3S3.2 14 3.2 8.8A4.7 4.7 0 0 1 12 6.1a4.7 4.7 0 0 1 8.8 2.7Z"></path></svg>
                         </button>
@@ -7220,7 +7247,7 @@ function renderHomeProfileCard(u, currentUser) {
     `;
 }
 
-function renderHomeProfilesGrid(profiles, currentUser) {
+function renderHomeProfilesGrid(profiles, currentUser, options = {}) {
     if (!profiles.length) {
         return `
                 <div class="empty-state" style="grid-column: 1 / -1;">
@@ -7230,12 +7257,15 @@ function renderHomeProfilesGrid(profiles, currentUser) {
                 </div>
         `;
     }
-    return profiles.slice(0, HOME_PROFILE_LIMIT).map(u => renderHomeProfileCard(u, currentUser)).join('');
+    const limit = options.limit === false ? profiles.length : HOME_PROFILE_LIMIT;
+    const redirectPath = options.redirectPath || '/';
+    return profiles.slice(0, limit).map(u => renderHomeProfileCard(u, currentUser, redirectPath)).join('');
 }
 
 // HOME - Males see females, guests see females
-app.get('/', (req, res) => {
+app.get(['/', '/browse'], (req, res) => {
     const currentUser = req.session.userId ? users.find(u => u.id === req.session.userId) : null;
+    const isBrowseAll = req.path.startsWith('/browse');
     const publicBaseUrl = getReferralBaseUrl(req);
     const activeHomeRef = findReferralLinkByCode(
         normalizeReferralCode(req.query.ref) ||
@@ -7248,8 +7278,8 @@ app.get('/', (req, res) => {
     
     // MALES see FEMALES, FEMALES see nothing (admin assigns males)
     let showGender = 'female';
-    let pageTitle = 'Meet someone real';
-    let subtitle = 'Real people, thoughtful profiles, and conversations worth having';
+    let pageTitle = isBrowseAll ? 'See everyone' : 'Meet someone real';
+    let subtitle = isBrowseAll ? 'All profiles you could meet' : 'Real people, thoughtful profiles, and conversations worth having';
     
     if (currentUser && currentUser.gender === 'female') {
         // Females don't browse - admin assigns males to them
@@ -7261,12 +7291,15 @@ app.get('/', (req, res) => {
 
     // Fresh shuffled lineup of every eligible female profile on each visit
     const filteredProfiles = getFrontFemaleProfiles(req.query);
-    const profileCards = renderHomeProfilesGrid(filteredProfiles, currentUser);
+    const profileCards = isBrowseAll
+        ? renderHomeProfilesGrid(filteredProfiles, currentUser, { limit: false, redirectPath: '/browse' })
+        : renderHomeProfilesGrid(filteredProfiles, currentUser);
+    const filtersAction = isBrowseAll ? '/browse' : '/';
 
     // Search filters for males
     const searchFilters = currentUser && currentUser.gender === 'male' ? `
         <div class="card filter-bar">
-            <form method="GET" action="/" class="filter-form">
+            <form method="GET" action="${filtersAction}" class="filter-form">
                 <div class="form-group">
                     <label for="f-minage">Age range</label>
                     <div class="filter-age">
@@ -7284,11 +7317,37 @@ app.get('/', (req, res) => {
                 </div>
                 <div class="filter-actions">
                     <button type="submit" class="btn btn-primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 5 5"></path></svg> Search</button>
-                    ${(minAge || maxAge || location || interests) ? `<a href="/" class="btn btn-outline">Clear</a>` : ''}
+                    ${(minAge || maxAge || location || interests) ? `<a href="${filtersAction}" class="btn btn-outline">Clear</a>` : ''}
                 </div>
             </form>
         </div>
     ` : '';
+
+    const sectionTitle = isBrowseAll ? 'See everyone' : 'A few of the people you could meet';
+    const profileGridClass = isBrowseAll ? 'all-profiles-grid' : 'grid grid-3';
+    const profileGridId = isBrowseAll ? 'allProfiles' : 'frontProfiles';
+    const heroHTML = isBrowseAll ? '' : `
+    <section class="hero">
+        <div class="hero-content">
+            <div class="eyebrow">Made for real connections</div>
+            <h1>Find someone who <span class="accent">gets you</span></h1>
+            <p>No endless swiping. Just genuine people, thoughtful prompts, and conversations that actually go somewhere.</p>
+            ${currentUser ? `
+                <div class="hero-actions">
+                    <a href="/dashboard" class="btn btn-primary btn-lg">See your matches</a>
+                    <a href="/account" class="btn btn-outline btn-lg">Edit profile</a>
+                </div>
+            ` : `
+                <div class="hero-actions">
+                    <a href="/welcome${homeRefQuery}" class="btn btn-primary btn-lg">Start matching</a>
+                    <a href="/login" class="btn btn-outline btn-lg">Sign in</a>
+                </div>
+                ${renderGoogleSignIn(homeRef)}
+                ${renderSupportContact()}
+            `}
+        </div>
+    </section>
+    `;
 
     res.send(`
 <!DOCTYPE html>
@@ -7343,38 +7402,19 @@ app.get('/', (req, res) => {
             </div>
         </div>
     </nav>
-    
-    <section class="hero">
-        <div class="hero-content">
-            <div class="eyebrow">Made for real connections</div>
-            <h1>Find someone who <span class="accent">gets you</span></h1>
-            <p>No endless swiping. Just genuine people, thoughtful prompts, and conversations that actually go somewhere.</p>
-            ${currentUser ? `
-                <div class="hero-actions">
-                    <a href="/dashboard" class="btn btn-primary btn-lg">See your matches</a>
-                    <a href="/account" class="btn btn-outline btn-lg">Edit profile</a>
-                </div>
-            ` : `
-                <div class="hero-actions">
-                    <a href="/welcome${homeRefQuery}" class="btn btn-primary btn-lg">Start matching</a>
-                    <a href="/login" class="btn btn-outline btn-lg">Sign in</a>
-                </div>
-                ${renderGoogleSignIn(homeRef)}
-                ${renderSupportContact()}
-            `}
-        </div>
-    </section>
+    ${heroHTML}
     
     <main class="container browse-section">
         ${searchFilters}
 
         <div class="section-heading">
             <div>
-                <h2 class="home-meet-heading"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"></path></svg>A few of the people you could meet</h2>
+                <h2 class="home-meet-heading"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"></path></svg>${sectionTitle}</h2>
                 <p>${subtitle}</p>
             </div>
             ${currentUser && currentUser.gender === 'male' ? `
                 <div class="browse-meta">
+                    ${isBrowseAll ? `<span class="meta-chip">${filteredProfiles.length} profiles</span>` : ''}
                     <span class="meta-chip">${getMaleDailyStatus(currentUser.id).views.freeRemaining} free views left today</span>
                     <span class="coin-pill" aria-label="${currentUser.coins} coins">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5v9M14.5 9.5c-.6-.7-1.4-1-2.5-1-1.2 0-2 .6-2 1.5 0 2.3 4.5 1 4.5 3.5 0 .9-.8 1.6-2 1.6-1.1 0-2-.4-2.6-1.1"></path></svg>
@@ -7384,7 +7424,7 @@ app.get('/', (req, res) => {
             ` : ''}
         </div>
 
-        <div class="grid grid-3" id="frontProfiles" aria-live="polite">
+        <div class="${profileGridClass}" id="${profileGridId}" aria-live="polite">
             ${profileCards}
         </div>
     </main>
@@ -8329,7 +8369,7 @@ app.get('/dashboard', requireAuth, (req, res) => {
         <div>
             <div class="section-heading">
                 <div><h2 class="home-meet-heading"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"></path></svg>A few of the people you could meet</h2><p>Thoughtfully selected from our community</p></div>
-                <a href="/" class="btn btn-outline btn-sm">See everyone</a>
+                <a href="/browse" class="btn btn-outline btn-sm">See everyone</a>
             </div>
             <div class="dashboard-profile-grid">
                 ${profileCards}
