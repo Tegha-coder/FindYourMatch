@@ -1,4 +1,5 @@
 const express = require('express');
+const compression = require('compression');
 const bcrypt = require('bcryptjs');
 const session = require('express-session');
 const multer = require('multer');
@@ -85,6 +86,7 @@ const BLOCKED_ATTEMPTS_FILE = require('path').join(DATA_DIR, 'blocked-attempts.j
 const CHAT_INVITES_FILE = require('path').join(DATA_DIR, 'chat-invites.json');
 
 const app = express();
+app.use(compression());
 // Behind Render's (or any) reverse proxy: honour x-forwarded-proto/host so
 // req.protocol and generated URLs (email links) are correct on the live HTTPS host.
 app.set('trust proxy', true);
@@ -713,19 +715,37 @@ function buildDemoMale(m) {
 function seedMissingDemoAccounts() {
     if (!SEED_DEMO_DATA) return;
     let added = 0;
+    let changed = false;
+    const syncLocalPlaceholder = (existing, demo) => {
+        if (!existing || !demo.photo || !/^\/placeholders\//.test(demo.photo)) return;
+        if (!existing.photo || /randomuser\.me/i.test(existing.photo)) {
+            existing.photo = demo.photo;
+            changed = true;
+        }
+    };
     sampleFemales.forEach(f => {
-        if (users.some(u => u.id === f.id || normalizeEmail(u.email) === normalizeEmail(f.email))) return;
-        users.push(buildDemoFemale(f));
-        added++;
+        const existing = users.find(u => u.id === f.id || normalizeEmail(u.email) === normalizeEmail(f.email));
+        if (!existing) {
+            users.push(buildDemoFemale(f));
+            added++;
+            changed = true;
+            return;
+        }
+        syncLocalPlaceholder(existing, f);
     });
     sampleMales.forEach(m => {
-        if (users.some(u => u.id === m.id || normalizeEmail(u.email) === normalizeEmail(m.email))) return;
-        users.push(buildDemoMale(m));
-        added++;
+        const existing = users.find(u => u.id === m.id || normalizeEmail(u.email) === normalizeEmail(m.email));
+        if (!existing) {
+            users.push(buildDemoMale(m));
+            added++;
+            changed = true;
+            return;
+        }
+        syncLocalPlaceholder(existing, m);
     });
-    if (added > 0) {
+    if (changed) {
         saveUsersNow();
-        console.log('🌱 Added ' + added + ' missing demo account' + (added === 1 ? '' : 's'));
+        if (added > 0) console.log('🌱 Added ' + added + ' missing demo account' + (added === 1 ? '' : 's'));
     }
 }
 
@@ -1248,9 +1268,9 @@ if (SEED_DEMO_DATA) seedDefaultChatInvites();
 // ==========================================
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
-app.use(express.static(PUBLIC_DIR));
-app.use('/uploads', express.static(UPLOADS_DIR));
-app.use('/sounds', express.static(SOUNDS_DIR));
+app.use(express.static(PUBLIC_DIR, { maxAge: '7d', etag: true }));
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '1d', etag: true }));
+app.use('/sounds', express.static(SOUNDS_DIR, { maxAge: '7d', etag: true }));
 
 // Persist account changes after every mutating request (register, admin edit,
 // password reset, profile update, block/delete, etc.).

@@ -7,6 +7,7 @@ storage is mounted), and runs `node app.js` on port 7860.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -25,7 +26,26 @@ NODE_ROOT = os.path.join("/tmp", "fym-node")
 NODE_BIN = os.path.join(NODE_ROOT, f"node-{NODE_VERSION}-{NODE_ARCH}", "bin", "node")
 
 
+def system_node():
+    """Use the Node.js already installed in the Space image when available."""
+    candidate = shutil.which("node")
+    if not candidate:
+        return None
+    try:
+        version = subprocess.check_output([candidate, "-v"], text=True, timeout=5).strip()
+        major = int(version.lstrip("v").split(".")[0])
+        if major >= 20:
+            print(f"[FindYourMatch] Using system Node.js {version} ({candidate})", flush=True)
+            return candidate
+    except Exception as exc:
+        print(f"[FindYourMatch] System Node check failed: {exc}", flush=True)
+    return None
+
+
 def ensure_node():
+    node_bin = system_node()
+    if node_bin:
+        return node_bin
     if os.path.exists(NODE_BIN):
         return NODE_BIN
     os.makedirs(NODE_ROOT, exist_ok=True)
@@ -52,6 +72,8 @@ def ensure_npm_dependencies(node_bin):
     env["PATH"] = node_dir + os.pathsep + env.get("PATH", "")
     env.setdefault("npm_config_cache", "/tmp/fym-npm-cache")
     npm_bin = os.path.join(node_dir, "npm")
+    if not os.path.exists(npm_bin):
+        npm_bin = shutil.which("npm") or "npm"
     print("[FindYourMatch] Installing npm production dependencies", flush=True)
     try:
         subprocess.check_call([npm_bin, "ci", "--omit=dev"], cwd=app_dir, env=env)
