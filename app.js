@@ -67,8 +67,9 @@ function calculateAgeFromDob(year, month, day) {
 
 // Account data is persisted to disk so admin edits, new sign-ups and password
 // resets survive server restarts/redeploys.
-const DATA_DIR = process.env.DATA_DIR || require('path').join(__dirname, 'data');
-const USERS_FILE = require('path').join(DATA_DIR, 'users.json');
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const UPLOADS_DIR = process.env.UPLOADS_DIR || path.join(__dirname, 'uploads');
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const ASSIGNMENTS_FILE = require('path').join(DATA_DIR, 'assignments.json');
 const CRYPTO_PAYMENTS_FILE = require('path').join(DATA_DIR, 'crypto-payments.json');
 const BANK_TRANSFERS_FILE = require('path').join(DATA_DIR, 'bank-transfers.json');
@@ -95,16 +96,21 @@ const io = new Server(server, {
     }
 });
 
-// Create sounds directory if not exists
-if (!fs.existsSync('./public')) {
-    fs.mkdirSync('./public');
+// Create uploads/sounds directories if they do not exist.
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const SOUNDS_DIR = path.join(PUBLIC_DIR, 'sounds');
+if (!fs.existsSync(PUBLIC_DIR)) {
+    fs.mkdirSync(PUBLIC_DIR, { recursive: true });
 }
-if (!fs.existsSync('./public/sounds')) {
-    fs.mkdirSync('./public/sounds');
+if (!fs.existsSync(SOUNDS_DIR)) {
+    fs.mkdirSync(SOUNDS_DIR, { recursive: true });
+}
+if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
 const soundFileName = 'message-notification.wav';
-const soundPath = `./public/sounds/${soundFileName}`;
+const soundPath = path.join(SOUNDS_DIR, soundFileName);
 
 function generateNotificationWav() {
     const sampleRate = 22050;
@@ -1157,9 +1163,9 @@ loadSavedChatInvites();
 // ==========================================
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
-app.use(express.static('public'));
-app.use('/uploads', express.static('uploads'));
-app.use('/sounds', express.static('public/sounds'));
+app.use(express.static(PUBLIC_DIR));
+app.use('/uploads', express.static(UPLOADS_DIR));
+app.use('/sounds', express.static(SOUNDS_DIR));
 
 // Persist account changes after every mutating request (register, admin edit,
 // password reset, profile update, block/delete, etc.).
@@ -2458,7 +2464,7 @@ app.use((req, res, next) => {
 });
 
 const storage = multer.diskStorage({
-    destination: './uploads/',
+    destination: (req, file, cb) => cb(null, UPLOADS_DIR),
     filename: (req, file, cb) => {
         cb(null, `${Date.now()}-${file.originalname}`);
     }
@@ -2513,11 +2519,11 @@ function isAllowedStoredPhoto(photoFile) {
     if (!base || base !== String(photoFile || '')) return false;
     const ext = path.extname(base).toLowerCase();
     if (!CHAT_IMAGE_EXTENSIONS.has(ext)) return false;
-    return hasImageSignature(path.join('./uploads', base));
+    return hasImageSignature(path.join(UPLOADS_DIR, base));
 }
 
-if (!fs.existsSync('./uploads')) {
-    fs.mkdirSync('./uploads');
+if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
 const sessionMiddleware = session({
@@ -10097,7 +10103,7 @@ app.post('/account/photos/delete', requireAuth, (req, res) => {
         }
 
         try {
-            fs.unlinkSync(`./uploads/${photoToDelete}`);
+            fs.unlinkSync(path.join(UPLOADS_DIR, path.basename(photoToDelete)));
         } catch (e) {
             console.log('Could not delete file:', e.message);
         }
@@ -11455,7 +11461,7 @@ app.post('/buy-coins/bank-transfer', requireAuth, upload.single('receipt'), (req
     const senderName = String(req.body.senderName || '').trim().slice(0, 120);
     if (!senderName || !req.file) {
         if (req.file && req.file.filename) {
-            try { fs.unlinkSync(require('path').join(__dirname, 'uploads', req.file.filename)); } catch (err) {}
+            try { fs.unlinkSync(path.join(UPLOADS_DIR, req.file.filename)); } catch (err) {}
         }
         return sendToastRedirect(req, res, 'Please enter the sender name or reference and upload your transfer receipt.', 'error', '/buy-coins/upload');
     }
