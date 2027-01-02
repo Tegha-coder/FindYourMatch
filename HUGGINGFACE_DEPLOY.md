@@ -25,9 +25,10 @@ Face PRO Space on `cpu-basic`).
 
 ## Important limitations
 
-- **Free Spaces have ephemeral storage.** Accounts, messages, invites and
-  uploads live in `/data`. Without paid Persistent Storage they reset on
-  restart/rebuild.
+- **Storage persistence:** this Space mounts a private Hub bucket
+  (`tegha/findyourmatch-data`) at `/data`, so accounts, messages, invites and
+  uploads survive restarts/rebuilds. Without a mounted bucket, `/data` is
+  ephemeral on free Spaces and resets on restart/rebuild.
 - **Free Spaces may sleep after inactivity**, so real-time chat/sound only runs
   while the Space is awake. The first visit wakes it up.
 - **HTTPS is automatic** at `https://<username>-<space-name>.hf.space`.
@@ -48,17 +49,22 @@ Required Space settings:
 ### Secrets
 - `SESSION_SECRET` — long random string
 - `ADMIN_PASSWORD` — strong admin password
-- Recommended production secrets:
-  - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
-  - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`
-  - `IP_CHECK_API_KEY`, `IP_CHECK_PROVIDER`
+- Configured production secrets:
+  - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_FROM_NAME`
   - `GOOGLE_CLIENT_ID`
   - `NOWPAYMENTS_API_KEY`, `NOWPAYMENTS_IPN_SECRET`
+- Optional:
+  - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`
+  - `IP_CHECK_API_KEY` (optional; ProxyCheck works keyless on its free tier)
 
 ### Variables
 - `ADMIN_EMAIL` — admin login email
 - `APP_BASE_URL` — `https://tegha-findyourmatch.hf.space`
+- `IP_CHECK_PROVIDER` — `proxycheck`
 - `SEED_DEMO_DATA` — `1` for demo accounts, `0` for a clean public site
+
+### Persistent storage
+- Private Hub bucket `tegha/findyourmatch-data` mounted at `/data`.
 
 Do not set `PORT`; `app.py` forces port `7860`.
 
