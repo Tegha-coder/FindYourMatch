@@ -540,6 +540,39 @@ const sampleFemales = [
             { q: 'I geek out on', a: 'Cooking documentaries and perfecting my biryani recipe.' },
             { q: 'What I appreciate most in a partner', a: 'Honesty, humour, and someone who loves their family.' }
         ]
+    },
+    {
+        id: 100008, name: 'Nicole Turner', age: 27, email: 'nicole@site.com', password: 'password123',
+        location: 'Miami', country: 'USA', occupation: 'Fitness Coach & Model', lookingFor: 'Dating',
+        bio: "Miami-born, sunrise-runner, and always chasing the next beautiful beach. I love a man who can make me laugh and keep up on the dance floor.",
+        interests: 'Beach, Fitness, Travel, Dancing', isVerified: true,
+        photo: 'https://randomuser.me/api/portraits/women/45.jpg',
+        prompts: [
+            { q: 'A perfect first date', a: 'Sunset on the water, fresh ceviche, and a long walk with no rush.' },
+            { q: 'The way to win me over is', a: 'Confidence, good manners, and a little playful banter.' }
+        ]
+    },
+    {
+        id: 100009, name: 'Valentina Rossi', age: 28, email: 'valentina@site.com', password: 'password123',
+        location: 'Milan', country: 'Italy', occupation: 'Fashion Stylist', lookingFor: 'Serious Relationship',
+        bio: "Milanese stylist with a weakness for espresso, art galleries, and late dinners that turn into midnight walks. Effortlessly romantic, always curious.",
+        interests: 'Fashion, Art, Espresso, Travel', isVerified: true,
+        photo: 'https://randomuser.me/api/portraits/women/33.jpg',
+        prompts: [
+            { q: 'I\u2019m looking for someone who', a: 'Pays attention to the little things and loves exploring new cities.' },
+            { q: 'My love language is', a: 'Slow mornings, thoughtful notes, and dressing up just because.' }
+        ]
+    },
+    {
+        id: 100010, name: 'Camille Laurent', age: 25, email: 'camille@site.com', password: 'password123',
+        location: 'Paris', country: 'France', occupation: 'Photographer', lookingFor: 'Dating',
+        bio: "Parisian photographer who sees golden hour everywhere. I collect vintage cameras, bake madeleines on Sundays, and never say no to a road trip.",
+        interests: 'Photography, Baking, Cinema, Road Trips', isVerified: true,
+        photo: 'https://randomuser.me/api/portraits/women/90.jpg',
+        prompts: [
+            { q: 'Together, we could', a: 'Take a weekend train somewhere new and photograph every stop.' },
+            { q: 'A fact about me that surprises people', a: 'I can develop film in my kitchen sink.' }
+        ]
     }
 ];
 
@@ -644,6 +677,56 @@ if (SEED_DEMO_DATA) {
             photos: []
         }));
     });
+}
+
+function buildDemoFemale(f) {
+    return createUser({
+        ...f,
+        gender: 'female',
+        emailVerified: true,
+        password: bcrypt.hashSync(f.password, 10),
+        showPassword: f.password,
+        isOnline: false,
+        lastActive: new Date(),
+        photos: Array.isArray(f.photos) ? f.photos.slice() : []
+    });
+}
+
+function buildDemoMale(m) {
+    return createUser({
+        ...m,
+        gender: 'male',
+        emailVerified: true,
+        password: bcrypt.hashSync(m.password, 10),
+        showPassword: m.password,
+        isOnline: false,
+        lastActive: new Date(),
+        isTrialActive: true,
+        trialStart: new Date(),
+        trialDays: 7,
+        photos: []
+    });
+}
+
+// Adds any missing demo accounts to an existing database. This lets us re-enable
+// demo accounts or add new sample profiles without wiping real user data.
+function seedMissingDemoAccounts() {
+    if (!SEED_DEMO_DATA) return;
+    let added = 0;
+    sampleFemales.forEach(f => {
+        if (users.some(u => u.id === f.id || normalizeEmail(u.email) === normalizeEmail(f.email))) return;
+        users.push(buildDemoFemale(f));
+        added++;
+    });
+    sampleMales.forEach(m => {
+        if (users.some(u => u.id === m.id || normalizeEmail(u.email) === normalizeEmail(m.email))) return;
+        users.push(buildDemoMale(m));
+        added++;
+    });
+    if (added > 0) {
+        saveUsersNow();
+        console.log('🌱 Added ' + added + ' missing demo account' + (added === 1 ? '' : 's'));
+    }
 }
 
 // Load previously saved accounts (if any) so sign-ups, admin edits and password
@@ -1144,6 +1227,7 @@ function makeDefaultInviteMessage(female) {
 }
 
 loadSavedUsers();
+seedMissingDemoAccounts();
 loadSavedAssignments();
 loadSavedBankTransfers();
 loadSavedCryptoPayments();
@@ -1157,6 +1241,7 @@ loadSavedCensorshipLogs();
 loadSavedReferralLinks();
 loadSavedBlockedAttempts();
 loadSavedChatInvites();
+if (SEED_DEMO_DATA) seedDefaultChatInvites();
 
 // ==========================================
 // MIDDLEWARE
