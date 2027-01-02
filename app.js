@@ -6950,20 +6950,23 @@ const globalStyles = `
         .dashboard-profile-card .card-fav-btn { width: 28px; height: 28px; }
     }
 
-    /* Customer-care strip — readable on the light homepage hero */
+    /* Customer-care strip — centered and readable on the light homepage hero */
     .support-contact-strip {
-        margin: 18px 0 0;
-        justify-content: flex-start;
-        max-width: 100%;
-        padding: 12px 16px;
-        border-radius: 16px;
-        text-align: left;
+        margin: 18px auto 0;
+        justify-content: center;
+        max-width: 720px;
+        padding: 11px 20px;
+        border-radius: 999px;
+        text-align: center;
         background: rgba(255, 255, 255, .88);
         border: 1px solid #f3d4d7;
         color: #4a3340;
         font-size: 13.5px;
         line-height: 1.5;
         box-shadow: 0 6px 18px rgba(120, 40, 60, .08);
+    }
+    @media (max-width: 640px) {
+        .support-contact-strip { border-radius: 18px; padding: 11px 14px; }
     }
     .support-contact-strip svg { color: var(--md-primary); }
     .support-contact-strip a {
@@ -6975,9 +6978,8 @@ const globalStyles = `
         font-weight: 800;
         text-decoration: underline;
     }
-    /* Polished Google sign-in control */
-    .google-auth-wrap { width: 100%; max-width: 360px; margin-top: 18px; }
-    .auth-card .google-auth-wrap { margin-left: auto; margin-right: auto; }
+    /* Polished Google sign-in control — centered on every page */
+    .google-auth-wrap { width: 100%; max-width: 360px; margin: 18px auto 0; }
     .google-auth-divider {
         display: flex;
         align-items: center;
@@ -7003,7 +7005,8 @@ const globalStyles = `
         width: 100%;
         min-height: 44px;
     }
-    .google-signin-slot iframe { max-width: 100%; border-radius: 999px; }
+    .google-signin-slot { overflow: visible; }
+    .google-signin-slot iframe { max-width: none; border-radius: 999px; }
     .home-meet-heading {
         display: flex;
         align-items: center;
