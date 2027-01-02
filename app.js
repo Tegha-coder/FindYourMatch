@@ -6949,6 +6949,72 @@ const globalStyles = `
         #frontProfiles .profile-card .card-fav-btn,
         .dashboard-profile-card .card-fav-btn { width: 28px; height: 28px; }
     }
+
+    /* Customer-care strip — readable on the light homepage hero */
+    .support-contact-strip {
+        margin: 18px 0 0;
+        justify-content: flex-start;
+        max-width: 100%;
+        padding: 12px 16px;
+        border-radius: 16px;
+        text-align: left;
+        background: rgba(255, 255, 255, .88);
+        border: 1px solid #f3d4d7;
+        color: #4a3340;
+        font-size: 13.5px;
+        line-height: 1.5;
+        box-shadow: 0 6px 18px rgba(120, 40, 60, .08);
+    }
+    .support-contact-strip svg { color: var(--md-primary); }
+    .support-contact-strip a {
+        display: inline;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        color: var(--md-primary);
+        font-weight: 800;
+        text-decoration: underline;
+    }
+    /* Polished Google sign-in control */
+    .google-auth-wrap { width: 100%; max-width: 360px; margin-top: 18px; }
+    .auth-card .google-auth-wrap { margin-left: auto; margin-right: auto; }
+    .google-auth-divider {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 0 0 14px;
+        color: var(--md-on-surface-variant);
+        font-size: 11.5px;
+        font-weight: 700;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+    }
+    .google-auth-divider::before,
+    .google-auth-divider::after {
+        content: "";
+        flex: 1;
+        height: 1px;
+        background: var(--md-outline-variant);
+    }
+    .google-signin-slot {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-height: 44px;
+    }
+    .google-signin-slot iframe { max-width: 100%; border-radius: 999px; }
+    .home-meet-heading {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 14px !important;
+        font-weight: 800;
+        letter-spacing: .07em;
+        text-transform: uppercase;
+        color: var(--md-on-surface-variant);
+    }
+    .home-meet-heading svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--md-primary); }
 `;
 
 // Shared "Sign in with Google" control for the pre-signup and auth pages.
@@ -6974,16 +7040,11 @@ function renderGoogleSignIn(refCode = '') {
     }
     return `
         <div class="google-auth-wrap">
-            <div style="display:flex;align-items:center;gap:12px;margin:18px 0 14px;color:var(--md-on-surface-variant);font-size:12.5px;">
-                <span style="flex:1;height:1px;background:var(--md-outline-variant);"></span>or continue with<span style="flex:1;height:1px;background:var(--md-outline-variant);"></span>
-            </div>
-            <div style="display:flex;justify-content:center;">
-                <div id="g_id_onload" data-client_id="${GOOGLE_CLIENT_ID}" data-callback="onGoogleCredential" data-auto_prompt="false"></div>
-                <div class="g_id_signin" data-type="standard" data-theme="outline" data-text="signin_with" data-shape="pill" data-size="large" data-logo_alignment="left"></div>
-            </div>
+            <div class="google-auth-divider"><span>or continue with</span></div>
+            <div class="google-signin-slot" id="googleSigninSlot" data-client-id="${GOOGLE_CLIENT_ID}"></div>
             <script src="https://accounts.google.com/gsi/client" async defer></script>
             <script>
-                function onGoogleCredential(response) {
+                window.onGoogleCredential = function (response) {
                     fetch('/auth/google', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -6992,7 +7053,49 @@ function renderGoogleSignIn(refCode = '') {
                     .then(function (r) { return r.json(); })
                     .then(function (d) { if (d && d.redirect) { window.location = d.redirect; } else { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); } })
                     .catch(function () { if (window.fymToast) window.fymToast('Google sign-in failed. Please try again.', 'error'); });
-                }
+                };
+                (function () {
+                    function renderGoogleButton() {
+                        var slot = document.getElementById('googleSigninSlot');
+                        if (!slot) return true;
+                        if (!window.google || !google.accounts || !google.accounts.id) return false;
+                        var clientId = slot.getAttribute('data-client-id') || '';
+                        if (!clientId) return true;
+                        if (!window.__fymGoogleReady) {
+                            google.accounts.id.initialize({
+                                client_id: clientId,
+                                callback: window.onGoogleCredential,
+                                auto_select: false,
+                                cancel_on_tap_outside: true
+                            });
+                            window.__fymGoogleReady = true;
+                        }
+                        var host = slot.parentElement || slot;
+                        var width = Math.max(200, Math.min(320, Math.floor(host.clientWidth || 320)));
+                        slot.innerHTML = '';
+                        google.accounts.id.renderButton(slot, {
+                            type: 'standard',
+                            theme: 'outline',
+                            size: 'large',
+                            shape: 'pill',
+                            text: 'continue_with',
+                            logo_alignment: 'left',
+                            width: width
+                        });
+                        return true;
+                    }
+                    if (!renderGoogleButton()) {
+                        var tries = 0;
+                        var timer = setInterval(function () {
+                            if (renderGoogleButton() || ++tries > 80) clearInterval(timer);
+                        }, 250);
+                    }
+                    var resizeTimer = null;
+                    window.addEventListener('resize', function () {
+                        clearTimeout(resizeTimer);
+                        resizeTimer = setTimeout(renderGoogleButton, 200);
+                    });
+                })();
             </script>
         </div>`;
 }
@@ -7001,7 +7104,7 @@ function renderSupportContact() {
     return `
         <div class="support-contact-strip">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m4 7 8 6 8-6"></path></svg>
-            <span>Questions or need help? Reach our support team at <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></span>
+            <span><strong>Customer care:</strong> Questions or need help? Reach our support line at <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></span>
         </div>`;
 }
 
@@ -7264,7 +7367,7 @@ app.get('/', (req, res) => {
 
         <div class="section-heading">
             <div>
-                <h2>${filteredProfiles.length} people worth meeting</h2>
+                <h2 class="home-meet-heading"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"></path></svg>A few of the people you could meet</h2>
                 <p>${subtitle}</p>
             </div>
             ${currentUser && currentUser.gender === 'male' ? `
@@ -8222,7 +8325,7 @@ app.get('/dashboard', requireAuth, (req, res) => {
         
         <div>
             <div class="section-heading">
-                <div><h2>People you might click with</h2><p>Thoughtfully selected from our community</p></div>
+                <div><h2 class="home-meet-heading"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"></path></svg>A few of the people you could meet</h2><p>Thoughtfully selected from our community</p></div>
                 <a href="/" class="btn btn-outline btn-sm">See everyone</a>
             </div>
             <div class="dashboard-profile-grid">
