@@ -6798,6 +6798,157 @@ const globalStyles = `
         .otp-digit { min-height: 48px; font-size: 21px !important; border-radius: 13px; }
         .otp-dev-code { font-size: 24px; letter-spacing: 6px; }
     }
+
+    /* =========================================================
+       Compact spotlight profile cards (homepage + dashboard)
+       ========================================================= */
+    #frontProfiles,
+    .dashboard-profile-grid {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 14px;
+        align-items: stretch;
+    }
+    #frontProfiles .profile-card,
+    .dashboard-profile-card {
+        position: relative;
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1px solid #f1e1e4;
+        background: #fff;
+        box-shadow: 0 4px 14px rgba(120, 40, 60, .08);
+        cursor: pointer;
+        transition: transform .2s ease, box-shadow .2s ease;
+    }
+    #frontProfiles .profile-card:hover,
+    .dashboard-profile-card:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 10px 24px rgba(120, 40, 60, .16);
+    }
+    #frontProfiles .profile-card-image,
+    .dashboard-profile-card .profile-media {
+        position: relative;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 3 / 4.35;
+        overflow: hidden;
+        background: #fff;
+    }
+    #frontProfiles .profile-card-image img,
+    .dashboard-profile-card .profile-media img {
+        width: 100%;
+        height: 100%;
+        display: block;
+        object-fit: cover;
+        object-position: 50% 20%;
+    }
+    #frontProfiles .profile-card-image::after,
+    .dashboard-profile-card .profile-media::after {
+        content: "";
+        position: absolute;
+        inset: 45% 0 0;
+        z-index: 2;
+        pointer-events: none;
+        background: linear-gradient(180deg, rgba(18, 18, 22, 0) 0%, rgba(18, 18, 22, .38) 45%, rgba(18, 18, 22, .82) 100%);
+    }
+    .compact-card-link {
+        position: absolute;
+        inset: 0;
+        z-index: 4;
+        border-radius: inherit;
+    }
+    .compact-card-link:focus-visible {
+        outline: 2px solid var(--md-primary);
+        outline-offset: -3px;
+    }
+    #frontProfiles .profile-card .card-flag {
+        top: 10px;
+        left: 10px;
+        z-index: 3;
+        padding: 4px 9px;
+        font-size: 10px;
+        line-height: 1.2;
+    }
+    #frontProfiles .profile-card .card-flag svg { width: 11px; height: 11px; }
+    #frontProfiles .profile-card .card-flag-verify {
+        top: 10px;
+        right: auto;
+        left: 10px;
+    }
+    #frontProfiles .profile-card .card-flag-cost + .card-flag-verify,
+    #frontProfiles .profile-card .card-flag-free + .card-flag-verify {
+        top: 36px;
+    }
+    #frontProfiles .profile-card .card-fav,
+    .dashboard-profile-card .card-fav {
+        top: 10px;
+        right: 10px;
+        bottom: auto;
+        left: auto;
+        z-index: 5;
+    }
+    #frontProfiles .profile-card .card-fav-btn,
+    .dashboard-profile-card .card-fav-btn {
+        width: 30px;
+        height: 30px;
+    }
+    #frontProfiles .profile-card .card-fav-btn svg,
+    .dashboard-profile-card .card-fav-btn svg { width: 15px; height: 15px; }
+    #frontProfiles .profile-card .profile-status,
+    .dashboard-profile-card .profile-status { display: none; }
+    .compact-profile-meta,
+    .dashboard-profile-content {
+        position: absolute;
+        left: 12px;
+        right: 12px;
+        bottom: 12px;
+        z-index: 3;
+        padding: 0;
+        color: #fff;
+        pointer-events: none;
+    }
+    .compact-profile-meta h3,
+    .dashboard-profile-content h3 {
+        margin: 0 0 2px;
+        color: #fff;
+        font-size: 13.5px;
+        font-weight: 800;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, .4);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        overflow-wrap: normal;
+    }
+    .compact-profile-meta .profile-location,
+    .dashboard-profile-content .profile-location {
+        margin: 0;
+        color: rgba(255, 255, 255, .9);
+        font-size: 11px;
+        line-height: 1.3;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, .4);
+    }
+    .compact-profile-meta .profile-location svg,
+    .dashboard-profile-content .profile-location svg { width: 12px; height: 12px; }
+    @media (max-width: 1180px) {
+        #frontProfiles,
+        .dashboard-profile-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    @media (max-width: 900px) {
+        #frontProfiles,
+        .dashboard-profile-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    }
+    @media (max-width: 640px) {
+        #frontProfiles,
+        .dashboard-profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .compact-profile-meta h3,
+        .dashboard-profile-content h3 { font-size: 12.5px; }
+        .compact-profile-meta .profile-location,
+        .dashboard-profile-content .profile-location { font-size: 10.5px; }
+        #frontProfiles .profile-card .card-fav-btn,
+        .dashboard-profile-card .card-fav-btn { width: 28px; height: 28px; }
+    }
 `;
 
 // Shared "Sign in with Google" control for the pre-signup and auth pages.
@@ -6894,7 +7045,7 @@ function getFooter() {
 
 // Homepage female profiles: filter, then shuffle so the lineup is fresh on
 // every visit and cycles through every eligible female account over time.
-const HOME_PROFILE_LIMIT = 12;
+const HOME_PROFILE_LIMIT = 6;
 
 function getFrontFemaleProfiles(query) {
     const { minAge, maxAge, location, interests } = query || {};
@@ -6937,7 +7088,7 @@ function renderHomeProfileCard(u, currentUser) {
     const isFavorited = currentUser && favorites.find(f => f.userId === currentUser.id && f.targetId === u.id);
 
     return `
-        <article class="profile-card">
+        <article class="profile-card compact-profile-card">
             <div class="profile-card-image">
                 ${mainPhoto(u) ? `<img src="${photoSrc(u)}" alt="${u.name}" onerror="this.style.display='none';">` : ''}
                 <div class="profile-fallback" aria-hidden="true">
@@ -6945,7 +7096,7 @@ function renderHomeProfileCard(u, currentUser) {
                 </div>
                 ${viewCost}
                 ${u.isVerified ? `<span class="card-flag card-flag-verify"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7"></path></svg>Verified</span>` : ''}
-                <span class="profile-status${u.isOnline ? ' online' : ''}">${u.isOnline ? 'Online' : 'Offline'}</span>
+                <a href="/profile/${u.id}" class="compact-card-link" aria-label="View ${u.name} profile"></a>
                 ${currentUser ? `
                     <form method="POST" action="/favorite/${u.id}" class="card-fav" data-fav-form data-fav-id="${u.id}">
                         <input type="hidden" name="redirect" value="/">
@@ -6954,13 +7105,10 @@ function renderHomeProfileCard(u, currentUser) {
                         </button>
                     </form>
                 ` : ''}
-            </div>
-            <div class="profile-card-content">
-                <h3>${u.name}, ${u.age}</h3>
-                <p class="profile-location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10.2c0 5.1-8 11-8 11s-8-5.9-8-11a8 8 0 1 1 16 0Z"></path><circle cx="12" cy="10" r="2.5"></circle></svg>${u.location}${u.occupation ? ' · ' + u.occupation : ''}</p>
-                ${u.bio ? `<p class="profile-bio">${u.bio}</p>` : ''}
-                ${u.interests ? `<div class="profile-card-tags">${u.interests.split(',').slice(0, 4).map(i => `<span class="profile-card-tag">${i.trim()}</span>`).join('')}</div>` : ''}
-                <a href="/profile/${u.id}" class="btn btn-primary btn-sm btn-block">Say hello</a>
+                <div class="compact-profile-meta">
+                    <h3>${u.name}, ${u.age}</h3>
+                    <p class="profile-location">${u.location || 'Location not provided'}</p>
+                </div>
             </div>
         </article>
     `;
