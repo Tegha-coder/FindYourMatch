@@ -482,7 +482,7 @@ const sampleFemales = [
         location: 'New York', country: 'USA', occupation: 'Marketing Manager', lookingFor: 'Serious Relationship',
         bio: "Weekend gallery hopper, oat-milk latte enthusiast, and the friend who always plans the trip. I laugh easily and love a good long dinner.",
         interests: 'Travel, Photography, Yoga, Brunch', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/women/44.jpg',
+        photo: '/placeholders/w-44.jpg',
         prompts: [
             { q: 'A perfect Sunday looks like', a: 'A long walk in Central Park, then finding the best dumplings nearby.' },
             { q: 'My love language is', a: 'Thoughtful little surprises and really good playlists.' }
@@ -493,7 +493,7 @@ const sampleFemales = [
         location: 'Los Angeles', country: 'USA', occupation: 'Dance Instructor', lookingFor: 'Dating',
         bio: "Dancer by day, sunset chaser by night. I love art galleries, street tacos, and people who can laugh at themselves.",
         interests: 'Dance, Art, Beach, Sunsets', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/women/65.jpg',
+        photo: '/placeholders/w-65.jpg',
         prompts: [
             { q: 'I’m looking for someone who', a: 'Will try a salsa class with me and not take it too seriously.' },
             { q: 'The way to win me over is', a: 'Surprise me with a picnic and a terrible pun.' }
@@ -504,7 +504,7 @@ const sampleFemales = [
         location: 'London', country: 'UK', occupation: 'Journalist', lookingFor: 'Long-term Relationship',
         bio: "Bookshop browser, tea drinker, and weekend hiker. I write for a living and tell stories for fun — mostly about the odd things I see on the Tube.",
         interests: 'Reading, Writing, Hiking, Tea', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/women/47.jpg',
+        photo: '/placeholders/w-47.jpg',
         prompts: [
             { q: 'Two truths and a lie', a: 'I’ve climbed three mountains, I speak French, and I’ve never burnt toast.' },
             { q: 'A life goal of mine', a: 'Write a novel in a little cottage by the sea.' }
@@ -515,7 +515,7 @@ const sampleFemales = [
         location: 'Toronto', country: 'Canada', occupation: 'Software Engineer', lookingFor: 'Dating',
         bio: "Engineer who touches grass daily. I’m happiest on a trail with a camera in hand, and I make a pretty great cup of coffee.",
         interests: 'Hiking, Photography, Tech, Coffee', isVerified: false,
-        photo: 'https://randomuser.me/api/portraits/women/68.jpg',
+        photo: '/placeholders/w-68.jpg',
         prompts: [
             { q: 'My most controversial opinion', a: 'Golden hour is worth waking up early for.' },
             { q: 'Together, we could', a: 'Drive up the coast with no plan and find the best view.' }
@@ -526,7 +526,7 @@ const sampleFemales = [
         location: 'Sydney', country: 'Australia', occupation: 'Marine Biologist', lookingFor: 'Serious Relationship',
         bio: "Ocean nerd, amateur chef, and early-morning swimmer. I spend my days studying reefs and my evenings hunting down the city’s best pasta.",
         interests: 'Surfing, Beach, Cooking, Dogs', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/women/32.jpg',
+        photo: '/placeholders/w-32.jpg',
         prompts: [
             { q: 'I’ll fall for you if', a: 'You’re kind to waiters and brave enough to swim at sunrise.' },
             { q: 'The best day of my life', a: 'Dolphins at dawn, fresh mangoes, and a nap in the sun.' }
@@ -537,7 +537,7 @@ const sampleFemales = [
         location: 'Mumbai', country: 'India', occupation: 'Doctor', lookingFor: 'Marriage',
         bio: "Family-first and a little bit ambitious. I love cooking for a crowd, old Bollywood films, and planning trips I’ve saved on my phone for months.",
         interests: 'Cooking, Bollywood, Travel, Family', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/women/26.jpg',
+        photo: '/placeholders/w-26.jpg',
         prompts: [
             { q: 'I geek out on', a: 'Cooking documentaries and perfecting my biryani recipe.' },
             { q: 'What I appreciate most in a partner', a: 'Honesty, humour, and someone who loves their family.' }
@@ -548,7 +548,7 @@ const sampleFemales = [
         location: 'Miami', country: 'USA', occupation: 'Fitness Coach & Model', lookingFor: 'Dating',
         bio: "Miami-born, sunrise-runner, and always chasing the next beautiful beach. I love a man who can make me laugh and keep up on the dance floor.",
         interests: 'Beach, Fitness, Travel, Dancing', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/women/45.jpg',
+        photo: '/placeholders/w-45.jpg',
         prompts: [
             { q: 'A perfect first date', a: 'Sunset on the water, fresh ceviche, and a long walk with no rush.' },
             { q: 'The way to win me over is', a: 'Confidence, good manners, and a little playful banter.' }
@@ -559,7 +559,7 @@ const sampleFemales = [
         location: 'Milan', country: 'Italy', occupation: 'Fashion Stylist', lookingFor: 'Serious Relationship',
         bio: "Milanese stylist with a weakness for espresso, art galleries, and late dinners that turn into midnight walks. Effortlessly romantic, always curious.",
         interests: 'Fashion, Art, Espresso, Travel', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/women/33.jpg',
+        photo: '/placeholders/w-33.jpg',
         prompts: [
             { q: 'I\u2019m looking for someone who', a: 'Pays attention to the little things and loves exploring new cities.' },
             { q: 'My love language is', a: 'Slow mornings, thoughtful notes, and dressing up just because.' }
@@ -570,7 +570,7 @@ const sampleFemales = [
         location: 'Paris', country: 'France', occupation: 'Photographer', lookingFor: 'Dating',
         bio: "Parisian photographer who sees golden hour everywhere. I collect vintage cameras, bake madeleines on Sundays, and never say no to a road trip.",
         interests: 'Photography, Baking, Cinema, Road Trips', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/women/90.jpg',
+        photo: '/placeholders/w-90.jpg',
         prompts: [
             { q: 'Together, we could', a: 'Take a weekend train somewhere new and photograph every stop.' },
             { q: 'A fact about me that surprises people', a: 'I can develop film in my kitchen sink.' }
@@ -600,7 +600,7 @@ const sampleMales = [
         location: 'San Francisco', country: 'USA', occupation: 'Software Engineer', lookingFor: 'Dating',
         bio: "I build things for a living and explore trails for fun. Big on good coffee, bad puns, and weekend road trips with no itinerary.",
         interests: 'Coding, Gaming, Hiking, Coffee', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/men/32.jpg',
+        photo: '/placeholders/m-32.jpg',
         prompts: [
             { q: 'A perfect first date', a: 'Street food, a long walk, and a conversation that runs late.' },
             { q: 'I’m looking for', a: 'Someone who’s curious about the world and kind to everyone.' }
@@ -611,7 +611,7 @@ const sampleMales = [
         location: 'Chicago', country: 'USA', occupation: 'Founder', lookingFor: 'Serious Relationship',
         bio: "Started my own company and still make time for the gym and Sunday brunch. I love live music and fiercely competitive board game nights.",
         interests: 'Fitness, Business, Travel, Music', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/men/52.jpg',
+        photo: '/placeholders/m-52.jpg',
         prompts: [
             { q: 'My simple pleasures', a: 'Fresh bread, a clear calendar, and a long run by the lake.' },
             { q: 'We’ll get along if', a: 'You can dish out a little friendly trash talk.' }
@@ -622,7 +622,7 @@ const sampleMales = [
         location: 'Seoul', country: 'South Korea', occupation: 'Product Manager', lookingFor: 'Dating',
         bio: "Music, food, and technology are my love languages. I’m the friend who knows the best late-night noodle spot and always has a playlist ready.",
         interests: 'Music, Technology, Food, Night Walks', isVerified: false,
-        photo: 'https://randomuser.me/api/portraits/men/75.jpg',
+        photo: '/placeholders/m-75.jpg',
         prompts: [
             { q: 'Ask me about', a: 'The concert I’ve been waiting three years to see.' },
             { q: 'Together, we could', a: 'Eat our way through every night market in the city.' }
@@ -633,7 +633,7 @@ const sampleMales = [
         location: 'Manchester', country: 'UK', occupation: 'Architect', lookingFor: 'Long-term Relationship',
         bio: "Architect, football fan, and amateur pub quiz captain. I love old buildings, long weekends, and a proper cup of tea.",
         interests: 'Football, Architecture, Travel, Beer', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/men/22.jpg',
+        photo: '/placeholders/m-22.jpg',
         prompts: [
             { q: 'A fact about me that surprises people', a: 'I can sketch your dream house on a napkin in under two minutes.' },
             { q: 'I’ll fall for you if', a: 'You laugh at my quiz team names.' }
@@ -644,7 +644,7 @@ const sampleMales = [
         location: 'Madrid', country: 'Spain', occupation: 'Chef', lookingFor: 'Dating',
         bio: "Chef who actually cooks at home. I’m passionate about food, flamenco, and long lunches that turn into dinner. Let me make you a proper meal.",
         interests: 'Cooking, Flamenco, Art, Markets', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/men/11.jpg',
+        photo: '/placeholders/m-11.jpg',
         prompts: [
             { q: 'I’m famous in my family for', a: 'My paella — and for never letting anyone leave hungry.' },
             { q: 'The way to win me over is', a: 'Being curious and willing to try something new.' }
@@ -655,7 +655,7 @@ const sampleMales = [
         location: 'Dubai', country: 'UAE', occupation: 'Investment Banker', lookingFor: 'Marriage',
         bio: "Ambitious, grounded, and close to my family. I love desert drives, good books, and quiet mornings before the city wakes up.",
         interests: 'Business, Cars, Travel, Reading', isVerified: true,
-        photo: 'https://randomuser.me/api/portraits/men/85.jpg',
+        photo: '/placeholders/m-85.jpg',
         prompts: [
             { q: 'My values are', a: 'Family, honesty, and always doing what you said you’d do.' },
             { q: 'A perfect evening', a: 'Good food, better company, and a view of the skyline.' }

@@ -11,7 +11,8 @@ Spaces using ZeroGPU hardware.
 
 `app.py` bridges this by:
 
-1. Downloading Node.js 20 into `/tmp` if needed (Gradio Spaces also ship Node).
+1. Using the Node.js already installed in the Space image when it is version 20
+   or newer, and otherwise downloading Node.js 20 into `/tmp`.
 2. Installing npm production dependencies in the app directory.
 3. Choosing a writable data directory (`/data` when available, otherwise
    `./data`).
@@ -97,6 +98,35 @@ api.upload_folder(
 
 Do not upload `.env`, `node_modules`, `data/`, `uploads/`, screenshots or
 private files.
+
+## Performance
+
+- Gzip/Brotli response compression is enabled, cutting HTML pages from about
+  200 KB to about 35 KB on the wire.
+- Demo avatar images are served locally from `public/placeholders/` instead of
+  calling an external avatar service, and static assets are cached.
+- `app.py` reuses the Node.js runtime already present in the Space image when
+  available, avoiding a repeated download on every restart.
+- Free Spaces may still have a cold start after sleeping. Upgrading the Space
+  hardware or keeping it warm reduces first-load latency.
+
+## Custom domain
+
+Hugging Face custom domains are a **PRO or Team & Enterprise** feature. With a
+PRO plan and a **public** or **protected** Space:
+
+1. Open the Space settings and find **Custom Domain**.
+2. Enter your domain (for example `findyourmatch.com` or
+   `www.findyourmatch.com`) and submit it.
+3. Add the DNS record Hugging Face instructs:
+   - Subdomain: `CNAME` pointing to `hf.space`
+   - Root/apex domain: `ALIAS`/`ANAME`/flattened `CNAME` pointing to `hf.space`,
+     or `A` records `34.228.148.230`, `52.6.65.23`, `3.219.13.128`
+4. Wait for the status in Space settings to change from pending to ready.
+5. Update the Space variable `APP_BASE_URL` to `https://your-domain` so
+   referral links, email links and share previews use the custom domain.
+6. If Google sign-in is enabled, add `https://your-domain` to the authorized
+   JavaScript origins in Google Cloud Console.
 
 ## Testing the live Space
 
