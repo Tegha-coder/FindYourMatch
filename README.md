@@ -3,8 +3,8 @@ title: FindYourMatch
 emoji: 💘
 colorFrom: pink
 colorTo: red
-sdk: docker
-app_port: 7860
+sdk: gradio
+app_file: app.py
 pinned: false
 short_description: A warmer way to meet someone real.
 ---
@@ -15,8 +15,10 @@ A Node.js + Socket.IO dating site with real-time chat, message notification
 sounds, admin-managed recurring chat invites, referral links, phone/email
 verification and male anti-fraud checks.
 
-This repository is ready to run as a **Hugging Face Docker Space** on port
-`7860`. See `HUGGINGFACE_DEPLOY.md` for full deployment instructions.
+This repository runs as a **Hugging Face Gradio/ZeroGPU Space** using the
+Python launcher `app.py` (which starts the Node app on port `7860`). A
+`Dockerfile` is also included for Docker-capable hosts. See
+`HUGGINGFACE_DEPLOY.md` for full deployment instructions.
 
 ## Local run
 
