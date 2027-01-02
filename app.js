@@ -1826,11 +1826,12 @@ function clearPhoneOtp(user) {
 
 async function checkIpReputation(ip) {
     const key = String(process.env.IP_CHECK_API_KEY || '').trim();
-    if (!key) {
-        return { ok: false, configured: false, error: 'IP_CHECK_API_KEY missing', country: '', isVpn: null, isProxy: false, isDatacenter: false, isBlockedNetwork: false };
-    }
     const template = String(process.env.IP_CHECK_API_URL || '').trim();
     const provider = String(process.env.IP_CHECK_PROVIDER || 'proxycheck').trim().toLowerCase();
+    const providerNeedsKey = provider === 'ipinfo' || provider === 'ipqualityscore' || provider === 'ipqs';
+    if ((!key && providerNeedsKey) || (!key && template && /\{key\}/.test(template))) {
+        return { ok: false, configured: false, error: 'IP_CHECK_API_KEY missing', country: '', isVpn: null, isProxy: false, isDatacenter: false, isBlockedNetwork: false };
+    }
     const hostPattern = /(data\s*center|datacenter|hosting|cloud|vpn|proxy|tor exit|m247|nordvpn|expressvpn|surfshark|digitalocean|amazon|aws|google cloud|microsoft azure|linode|vultr|ovh|hetzner|oracle cloud|cloudflare)/i;
     let url;
     if (template) {
@@ -1841,7 +1842,8 @@ async function checkIpReputation(ip) {
         url = 'https://ipqualityscore.com/api/json/ip/' + encodeURIComponent(key) + '/' + encodeURIComponent(ip) + '?strictness=1&allow_public_access_points=true&fast=true';
     } else {
         // ProxyCheck.io (default): https://proxycheck.io/v2/{ip}?key=...&vpn=1&asn=1&risk=1
-        url = 'https://proxycheck.io/v2/' + encodeURIComponent(ip) + '?key=' + encodeURIComponent(key) + '&vpn=1&asn=1&risk=1';
+        // Works keyless on the free tier when no key is configured.
+        url = 'https://proxycheck.io/v2/' + encodeURIComponent(ip) + (key ? '?key=' + encodeURIComponent(key) + '&' : '?') + 'vpn=1&asn=1&risk=1';
     }
     try {
         const controller = new AbortController();
